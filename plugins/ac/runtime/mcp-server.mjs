@@ -450,8 +450,8 @@ async function executeTool(name, args = {}) {
       method: 'GET',
       pathname: `/api/bootstrap?cwd=${encodeURIComponent(cwd)}`,
     });
-    const panes = res.data?.panes || [];
-    if (args.autoSpawnPair && panes.length === 0) {
+    let paneCount = (res.data?.panes || []).length;
+    if (args.autoSpawnPair && paneCount === 0) {
       await callDaemon({
         pluginRoot: PLUGIN_ROOT,
         dataDir: DATA_DIR,
@@ -466,10 +466,11 @@ async function executeTool(name, args = {}) {
         pathname: '/api/panes/spawn',
         body: { agent: 'codex', role: 'reviewer', sandbox: 'read-only', cwd },
       });
+      paneCount = 2;
     }
     return textResult(
-      `AC BSP Workbench is active on daemon port ${res.daemon.port} (${panes.length} live pane(s)). You can also toggle the Aux Pane directly with [AC](sidecar://ac/ac_panel/).`,
-      { ok: true, cwd, paneCount: panes.length, sidecarLink: 'sidecar://ac/ac_panel/' },
+      `AC BSP Workbench is active on daemon port ${res.daemon.port} (${paneCount} live pane(s)). You can also toggle the Aux Pane directly with [AC](sidecar://ac/ac_panel/).`,
+      { ok: true, cwd, paneCount, sidecarLink: 'sidecar://ac/ac_panel/' },
     );
   }
 

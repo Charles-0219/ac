@@ -695,3 +695,62 @@ test('Round-3 hardening: malformed null hook cannot crash daemon, Sidecar/DATA e
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
+
+test('v0.2.1 Sidecar Transparent Proxy Mode shares primary daemon panes without exit-1 crash and rewrites asset tokens', async () => {
+  const dir = fs.mkdtempSync(path.join(tmpBase(), 'ac-sidecar-proxy-'));
+  // 1. Primary headless daemon starts first (like MCP ac_open_panel)
+  const primary = await startAcDaemonServer({
+    dataDir: dir,
+    pluginRoot: PLUGIN_ROOT,
+    defaultCwd: dir,
+    disableSdk: true,
+    silentHandshake: true,
+    sidecarUiToken: '',
+    port: 0,
+  });
+
+  // 2. Sidecar UI host starts on the SAME dataDir with sidecarUiToken -> enters proxyMode instead of crashing!
+  const sidecar = await startAcDaemonServer({
+    dataDir: dir,
+    pluginRoot: PLUGIN_ROOT,
+    defaultCwd: dir,
+    disableSdk: true,
+    silentHandshake: true,
+    sidecarUiToken: 'sc-ui-token-777',
+    port: 0,
+  });
+
+  try {
+    assert.equal(primary.proxyMode, false);
+    assert.equal(sidecar.proxyMode, true);
+
+    primary.ptyManager.spawnPane({
+      paneId: 'shared-live-pane',
+      agent: 'shell',
+      cwd: dir,
+      cmd: '/bin/sh',
+      args: ['-c', 'echo SHARED_PROXY_OK; sleep 2'],
+    });
+
+    // Sidecar HTML must return 200, rewrite asset URLs with ?token=, and never leak master daemonToken
+    const htmlRes = await httpGet(sidecar.port, '/?token=sc-ui-token-777');
+    assert.equal(htmlRes.status, 200);
+    assert.ok(htmlRes.text.includes('/app.css?token=sc-ui-token-777'));
+    assert.ok(htmlRes.text.includes('/app.js?token=sc-ui-token-777'));
+    assert.ok(!htmlRes.text.includes(primary.daemonToken));
+
+    // Sidecar static JS/CSS with token succeeds
+    const cssRes = await httpGet(sidecar.port, '/app.css?token=sc-ui-token-777');
+    assert.equal(cssRes.status, 200);
+
+    // Sidecar /api/bootstrap proxies transparently to primary daemon and sees shared-live-pane (without wsUrl!)
+    const bootRes = await httpGet(sidecar.port, `/api/bootstrap?cwd=${encodeURIComponent(dir)}&token=sc-ui-token-777`);
+    assert.equal(bootRes.status, 200);
+    assert.equal(bootRes.json.wsUrl, '');
+    assert.ok(bootRes.json.panes.some((p) => p.paneId === 'shared-live-pane'));
+  } finally {
+    await sidecar.close();
+    await primary.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

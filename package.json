@@ -1,6 +1,6 @@
 {
   "name": "ac-antigravity-codex-claude",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "description": "AC — Antigravity + Codex TUI + Claude Code TUI unified BSP workbench and high-autonomy dynamic multi-agent orchestration plugin.",

@@ -160,14 +160,6 @@ async function acquireKernelInstanceSocket(dataDir) {
 
 export async function startAcDaemonServer(options = {}) {
   const dataDir = resolveDataDir(options.dataDir || '');
-  // Enforce kernel-level singleton ownership per dataDir BEFORE binding/serving traffic
-  let kernelLock = null;
-  if (!options.skipDiscoveryWrite && !options.allowMultipleInstances) {
-    kernelLock = await acquireKernelInstanceSocket(dataDir);
-    if (!kernelLock) {
-      throw new Error(`Another live AC daemon already owns ${dataDir}; refusing duplicate instance.`);
-    }
-  }
   const pluginRoot =
     options.pluginRoot ||
     process.env.PLUGIN_ROOT ||
@@ -185,25 +177,72 @@ export async function startAcDaemonServer(options = {}) {
     options.sidecarUiToken ??
     (process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN || process.env.SIDECAR_TOKEN || '');
 
-  const ptyManager = new PtyManager({
-    ptyBridgePath,
-    daemonToken,
-    dataDir,
-  });
+  // Probe SidecarApp early so we know whether Antigravity's SidecarManager spawned us
+  let server = null;
+  let sdkHandler = null;
+  if (!options.disableSdk) {
+    try {
+      const sdk = await import('sidecar_sdk');
+      const app = new sdk.SidecarApp();
+      app.page('/', () => sdk.Response.html('<html></html>'));
+      server = await app.run();
+      const listeners = server.listeners('request');
+      if (listeners.length > 0) {
+        sdkHandler = listeners[0];
+        server.removeAllListeners('request');
+      }
+    } catch {
+      server = null;
+    }
+  }
+
+  const isSidecarHost = Boolean(sdkHandler || sidecarUiToken || options.allowProxyMode);
+
+  // Enforce kernel-level singleton ownership per dataDir BEFORE serving traffic.
+  // If another live primary daemon already owns dataDir:
+  //   - Sidecar UI host seamlessly enters Transparent Proxy Mode forwarding /api/* to the primary daemon!
+  //   - Headless duplicate daemon exits cleanly to preserve singleton guarantee.
+  let kernelLock = null;
+  let proxyMode = false;
+  if (!options.skipDiscoveryWrite && !options.allowMultipleInstances) {
+    kernelLock = await acquireKernelInstanceSocket(dataDir);
+    if (!kernelLock) {
+      if (isSidecarHost) {
+        proxyMode = true;
+      } else {
+        if (server) {
+          try {
+            server.close();
+          } catch {}
+        }
+        throw new Error(`Another live AC daemon already owns ${dataDir}; refusing duplicate instance.`);
+      }
+    }
+  }
+
+  const ptyManager = proxyMode
+    ? null
+    : new PtyManager({
+        ptyBridgePath,
+        daemonToken,
+        dataDir,
+      });
 
   const wsClients = new Set();
-  ptyManager.on('pty-data', (msg) => {
-    const frame = JSON.stringify({ type: 'pty_data', ...msg });
-    for (const client of wsClients) {
-      if (client.isOpen) client.sendText(frame);
-    }
-  });
-  ptyManager.on('ac-event', (ev) => {
-    const frame = JSON.stringify({ type: 'ac_event', event: ev, panes: ptyManager.listPanes() });
-    for (const client of wsClients) {
-      if (client.isOpen) client.sendText(frame);
-    }
-  });
+  if (ptyManager) {
+    ptyManager.on('pty-data', (msg) => {
+      const frame = JSON.stringify({ type: 'pty_data', ...msg });
+      for (const client of wsClients) {
+        if (client.isOpen) client.sendText(frame);
+      }
+    });
+    ptyManager.on('ac-event', (ev) => {
+      const frame = JSON.stringify({ type: 'ac_event', event: ev, panes: ptyManager.listPanes() });
+      for (const client of wsClients) {
+        if (client.isOpen) client.sendText(frame);
+      }
+    });
+  }
 
   let activeWorkspaceCwd = options.defaultCwd || process.env.AC_DEFAULT_CWD || process.cwd();
 
@@ -237,25 +276,6 @@ export async function startAcDaemonServer(options = {}) {
     };
   }
 
-  let server = null;
-  let sdkHandler = null;
-
-  if (!options.disableSdk) {
-    try {
-      const sdk = await import('sidecar_sdk');
-      const app = new sdk.SidecarApp();
-      app.page('/', () => sdk.Response.html('<html></html>'));
-      server = await app.run();
-      const listeners = server.listeners('request');
-      if (listeners.length > 0) {
-        sdkHandler = listeners[0];
-        server.removeAllListeners('request');
-      }
-    } catch {
-      server = null;
-    }
-  }
-
   if (!server) {
     server = http.createServer();
     const bindPort = Number(options.port ?? process.env.ANTIGRAVITY_SIDECAR_WEB_PORT ?? 0);
@@ -267,7 +287,67 @@ export async function startAcDaemonServer(options = {}) {
 
   const addr = server.address();
   const actualPort = typeof addr === 'object' && addr ? addr.port : 0;
-  ptyManager.setDaemonEndpoint(actualPort, daemonToken);
+  if (ptyManager) {
+    ptyManager.setDaemonEndpoint(actualPort, daemonToken);
+  }
+
+  function proxyApiToPrimary(req, res, urlObj, cors) {
+    const primary = readDaemonInfo(dataDir);
+    if (!primary || !primary.port || !primary.daemonToken || (primary.pid && !isProcessAlive(Number(primary.pid)))) {
+      sendJson(res, 503, { ok: false, error: 'Primary AC daemon is temporarily unavailable' }, cors);
+      return;
+    }
+    const cleanParams = new URLSearchParams(urlObj.searchParams);
+    cleanParams.delete('token');
+    cleanParams.delete('_sidecar_token');
+    cleanParams.delete('daemonToken');
+    const qs = cleanParams.toString();
+    const targetPath = qs ? `${urlObj.pathname}?${qs}` : urlObj.pathname;
+
+    const proxyReq = http.request(
+      {
+        host: '127.0.0.1',
+        port: primary.port,
+        method: req.method,
+        path: targetPath,
+        headers: {
+          Authorization: `Bearer ${primary.daemonToken}`,
+          ...(req.headers['content-type'] ? { 'Content-Type': req.headers['content-type'] } : {}),
+          ...(req.headers['content-length'] ? { 'Content-Length': req.headers['content-length'] } : {}),
+        },
+      },
+      (proxyRes) => {
+        const chunks = [];
+        proxyRes.on('data', (c) => chunks.push(c));
+        proxyRes.on('end', () => {
+          let buf = Buffer.concat(chunks);
+          // Strip wsUrl on Sidecar proxy bootstrap so Sidecar UI stays HTTP-only and never sees wsToken
+          if (urlObj.pathname === '/api/bootstrap' && (proxyRes.statusCode || 0) === 200) {
+            try {
+              const obj = JSON.parse(buf.toString('utf8'));
+              obj.wsUrl = '';
+              buf = Buffer.from(JSON.stringify(obj), 'utf8');
+            } catch {}
+          }
+          res.writeHead(proxyRes.statusCode || 502, {
+            'Content-Type': proxyRes.headers['content-type'] || 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store',
+            'Content-Length': String(buf.length),
+            ...cors,
+          });
+          res.end(buf);
+        });
+      },
+    );
+
+    proxyReq.on('error', (err) => {
+      if (!res.headersSent) {
+        sendJson(res, 502, { ok: false, error: `Proxy to primary AC daemon failed: ${err?.message || err}` }, cors);
+      }
+    });
+
+    req.pipe(proxyReq);
+  }
 
   async function handleRequest(req, res) {
     const rawUrl = req.url || '/';
@@ -289,6 +369,10 @@ export async function startAcDaemonServer(options = {}) {
 
     // Per-pane scoped Hook callback auth (wrapped inside full error boundary so malformed hooks NEVER crash daemon!)
     if (req.method === 'POST' && (pathname === '/api/hooks/claude' || pathname === '/api/hooks/codex')) {
+      if (proxyMode || !ptyManager) {
+        sendJson(res, 403, { error: 'Hook endpoint only available on primary daemon' }, cors);
+        return;
+      }
       try {
         const { bearer } = extractRequestTokens(req, urlObj);
         const paneId = urlObj.searchParams.get('paneId') || '';
@@ -331,15 +415,24 @@ export async function startAcDaemonServer(options = {}) {
       }
       let content = fs.readFileSync(safePath);
       if (rel === 'index.html') {
-        // NEVER embed master daemonToken in HTML; Sidecar UI uses its scoped sidecarToken only
+        // NEVER embed master daemonToken in HTML; Sidecar UI uses its scoped sidecarToken only.
+        // Also propagate ?token= onto /preload.js, /app.css, /app.js so strict asset auth succeeds under plugin://!
         const reqToken = auth.kind === 'sidecar' ? urlObj.searchParams.get('token') || sidecarUiToken || '' : '';
+        const tokSuffix = reqToken ? `?token=${encodeURIComponent(reqToken)}` : '';
         const bootScript = `<script>window.__AC_BOOT__=${JSON.stringify({
           mode: 'sidecar',
           sidecarToken: reqToken,
           port: actualPort,
           defaultCwd: activeWorkspaceCwd,
         })};</script>`;
-        content = Buffer.from(content.toString('utf8').replace('</head>', `${bootScript}\n</head>`), 'utf8');
+        let html = content.toString('utf8');
+        if (tokSuffix) {
+          html = html
+            .replace('src="/preload.js"', `src="/preload.js${tokSuffix}"`)
+            .replace('href="/app.css"', `href="/app.css${tokSuffix}"`)
+            .replace('src="/app.js"', `src="/app.js${tokSuffix}"`);
+        }
+        content = Buffer.from(html.replace('</head>', `${bootScript}\n</head>`), 'utf8');
       }
       res.writeHead(200, {
         'Content-Type': contentTypeFor(safePath),
@@ -348,6 +441,12 @@ export async function startAcDaemonServer(options = {}) {
         ...cors,
       });
       res.end(content);
+      return;
+    }
+
+    // In Transparent Proxy Mode, forward all authenticated Sidecar /api/* calls straight to the primary daemon!
+    if (proxyMode) {
+      proxyApiToPrimary(req, res, urlObj, cors);
       return;
     }
 
@@ -661,7 +760,7 @@ export async function startAcDaemonServer(options = {}) {
 
   server.on('upgrade', (req, socket, head) => {
     const urlObj = new URL(req.url || '/', `http://127.0.0.1:${actualPort}`);
-    if (urlObj.pathname !== '/ws') {
+    if (proxyMode || !ptyManager || urlObj.pathname !== '/ws') {
       socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
       socket.destroy();
       return;
@@ -754,8 +853,8 @@ export async function startAcDaemonServer(options = {}) {
     });
   });
 
-  // Persist daemon discovery metadata (0600) after singleton lock succeeded
-  if (!options.skipDiscoveryWrite) {
+  // Persist daemon discovery metadata (0600) ONLY on the primary daemon (never in Sidecar proxy mode)
+  if (!options.skipDiscoveryWrite && !proxyMode) {
     writeDaemonInfo(
       {
         protocolVersion: DAEMON_PROTOCOL_VERSION,
@@ -796,7 +895,7 @@ export async function startAcDaemonServer(options = {}) {
         } catch {}
       }
       wsClients.clear();
-      ptyManager.shutdownAll();
+      if (ptyManager) ptyManager.shutdownAll();
       releaseInstanceLock();
       if (typeof server.closeAllConnections === 'function') {
         server.closeAllConnections();
@@ -807,6 +906,7 @@ export async function startAcDaemonServer(options = {}) {
   return {
     server,
     port: actualPort,
+    proxyMode,
     daemonToken,
     dataDir,
     ptyManager,
