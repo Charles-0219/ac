@@ -219,7 +219,11 @@ export async function ensureDaemon({ pluginRoot, dataDir = resolveDataDir(), dae
       }
     }
 
-    const entry = daemonEntryPath || path.join(pluginRoot, 'sidecars', 'ac_panel', 'main.mjs');
+    const runtimeEntry = path.join(pluginRoot, 'runtime', 'daemon.mjs');
+    const legacySidecarEntry = path.join(pluginRoot, 'sidecars', 'ac_panel', 'main.mjs');
+    const entry =
+      daemonEntryPath ||
+      (fs.existsSync(runtimeEntry) ? runtimeEntry : legacySidecarEntry);
     const child = spawn(process.execPath, [entry], {
       cwd: pluginRoot,
       detached: true,

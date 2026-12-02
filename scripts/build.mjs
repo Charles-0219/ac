@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
  * Builds self-contained offline assets for plugins/ac/ using esbuild:
- *  1. plugins/ac/sidecars/ac_panel/main.mjs      (bundled daemon incl. @xterm/headless + addon-serialize)
- *  2. plugins/ac/sidecars/ac_panel/public/*      (Aux Pane Sidecar UI: index.html + app.js + app.css)
- *  3. plugins/ac/runtime/ui/global-app.html      (single-file <1 MiB Global MCP App HTML)
+ *  1. plugins/ac/runtime/daemon.mjs          (bundled persistent PTY daemon incl. @xterm/headless + addon-serialize)
+ *  2. plugins/ac/runtime/lib/*.mjs           (zero-dependency runtime helper modules)
+ *  3. plugins/ac/runtime/ui/global-app.html  (single-file <1 MiB unified MCP App HTML for Global + Aux Pane)
  */
 
 import fs from 'node:fs';
@@ -17,15 +17,20 @@ const ROOT = path.resolve(__dirname, '..');
 const PLUGIN_ROOT = path.join(ROOT, 'plugins', 'ac');
 
 async function buildAll() {
-  const publicDir = path.join(PLUGIN_ROOT, 'sidecars', 'ac_panel', 'public');
   const runtimeUiDir = path.join(PLUGIN_ROOT, 'runtime', 'ui');
-  fs.mkdirSync(publicDir, { recursive: true });
   fs.mkdirSync(runtimeUiDir, { recursive: true });
 
-  // 1. Bundle Persistent Sidecar + Daemon (bundles @xterm/headless & addon-serialize; leaves sidecar_sdk external)
+  // Remove legacy duplicate sidecar UI directory if present (unified MCP App owns both Global + Aux Pane)
+  const legacySidecarsDir = path.join(PLUGIN_ROOT, 'sidecars');
+  if (fs.existsSync(legacySidecarsDir)) {
+    fs.rmSync(legacySidecarsDir, { recursive: true, force: true });
+  }
+
+  // 1. Bundle Persistent PTY Daemon (bundles @xterm/headless & addon-serialize; leaves optional sidecar_sdk external)
+  const daemonOutPath = path.join(PLUGIN_ROOT, 'runtime', 'daemon.mjs');
   await esbuild.build({
     entryPoints: [path.join(ROOT, 'src', 'daemon', 'server.mjs')],
-    outfile: path.join(PLUGIN_ROOT, 'sidecars', 'ac_panel', 'main.mjs'),
+    outfile: daemonOutPath,
     bundle: true,
     platform: 'node',
     format: 'esm',
@@ -56,7 +61,7 @@ async function buildAll() {
     fs.copyFileSync(path.join(ROOT, srcRel), path.join(ROOT, dstRel));
   }
 
-  // 3. Bundle UI JS (includes @xterm/xterm, addons, and @modelcontextprotocol/ext-apps)
+  // 3. Bundle Unified MCP App UI JS (includes @xterm/xterm, addons, and @modelcontextprotocol/ext-apps)
   const uiJsResult = await esbuild.build({
     entryPoints: [path.join(ROOT, 'src', 'ui', 'app.mjs')],
     bundle: true,
@@ -74,28 +79,7 @@ async function buildAll() {
   const customCss = fs.readFileSync(path.join(ROOT, 'src', 'ui', 'styles.css'), 'utf8');
   const combinedCss = `${xtermCss}\n${customCss}`;
 
-  // Write Aux Pane Sidecar static assets
-  fs.writeFileSync(path.join(publicDir, 'app.js'), uiJsCode, 'utf8');
-  fs.writeFileSync(path.join(publicDir, 'app.css'), combinedCss, 'utf8');
-
-  const sidecarHtml = `<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AC — Antigravity + Codex + Claude</title>
-  <script src="/preload.js"></script>
-  <link rel="stylesheet" href="/app.css" />
-</head>
-<body>
-  <div id="ac-root"></div>
-  <script src="/app.js"></script>
-</body>
-</html>
-`;
-  fs.writeFileSync(path.join(publicDir, 'index.html'), sidecarHtml, 'utf8');
-
-  // Write single-file Global MCP App HTML (<1 MiB, zero external scripts/CSS)
+  // Write single-file Unified MCP App HTML (<1 MiB, zero external scripts/CSS)
   const safeInlineJs = uiJsCode.replace(/<\/script/gi, '<\\/script');
   const safeInlineCss = combinedCss.replace(/<\/style/gi, '<\\/style');
   const globalAppHtml = `<!DOCTYPE html>
@@ -103,7 +87,7 @@ async function buildAll() {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AC — Antigravity + Codex + Claude</title>
+  <title>AC Workbench — Antigravity + Codex + Claude</title>
   <style>${safeInlineCss}</style>
 </head>
 <body>
@@ -115,7 +99,7 @@ async function buildAll() {
   const globalHtmlPath = path.join(runtimeUiDir, 'global-app.html');
   fs.writeFileSync(globalHtmlPath, globalAppHtml, 'utf8');
 
-  const daemonSizeKb = (fs.statSync(path.join(PLUGIN_ROOT, 'sidecars', 'ac_panel', 'main.mjs')).size / 1024).toFixed(1);
+  const daemonSizeKb = (fs.statSync(daemonOutPath).size / 1024).toFixed(1);
   const globalSizeKb = (fs.statSync(globalHtmlPath).size / 1024).toFixed(1);
   console.log(`[AC build] OK — daemon: ${daemonSizeKb} KiB, global-app.html: ${globalSizeKb} KiB`);
 }

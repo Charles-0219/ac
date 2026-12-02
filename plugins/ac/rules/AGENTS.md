@@ -3,8 +3,8 @@
 When the **AC** plugin is enabled, follow these operational guidelines:
 
 1. **Prefer `ac-hub` MCP Tools Over Raw Shell Calls**: Always invoke `ac_orchestrate`, `ac_review`, `ac_adversarial_review`, `ac_rescue`, `ac_pane_*`, `ac_wait_event`, `ac_worktree_manage`, `ac_job_*`, and `ac_setup` through the `ac-hub` MCP server rather than calling `codex` or `claude` directly inside the networkless terminal sandbox.
-2. **Dual-Entrypoint Live BSP Workbench**:
-   - Whenever the user wants to watch or take over live Claude Code TUI and Codex TUI panes, call `ac_open_panel` and surface the one-click Aux Pane shortcut `[AC](sidecar://ac/ac_panel/)`.
+2. **Unified Live BSP Workbench (`AC Workbench` MCP App)**:
+   - Whenever the user wants to watch or take over live Claude Code TUI and Codex TUI panes, call `ac_open_panel` (pass the current workspace `cwd` so the unified **AC Workbench** opens/focuses in the Right Aux Pane and stays synced with the Left Sidebar full-page view).
    - Respect manual human takeover (`humanOwned`): if `ac_pane_send` reports a pane is queued because the user is typing or took over, do NOT pass `force: true`; notify the user and wait until they hand control back.
 3. **Dynamic 3-Way Orchestration & Redaction Rule**:
    - Route tasks dynamically via `ac_orchestrate`: Claude Code excels at broad architecture/multi-file refactors; Codex excels at deep bug hunting, concurrency, algorithmic fixes, and skeptical reviews; high-stakes ambiguous tasks benefit from `dual-worktree-race`.

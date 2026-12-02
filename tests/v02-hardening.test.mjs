@@ -121,11 +121,26 @@ function readWsReplay(port, query) {
   });
 }
 
+function createFixturePublicDir(baseDir) {
+  const pub = path.join(baseDir, 'public');
+  fs.mkdirSync(pub, { recursive: true });
+  fs.writeFileSync(
+    path.join(pub, 'index.html'),
+    '<!DOCTYPE html><html><head><script src="/preload.js"></script><link rel="stylesheet" href="/app.css" /></head><body><div id="ac-root"></div><script src="/app.js"></script></body></html>\n',
+    'utf8',
+  );
+  fs.writeFileSync(path.join(pub, 'app.css'), 'body { color: #fff; }\n', 'utf8');
+  fs.writeFileSync(path.join(pub, 'app.js'), 'console.log("ac");\n', 'utf8');
+  return pub;
+}
+
 test('P0-1: Anonymous index.html is blocked, Sidecar HTML never leaks daemonToken, and wsToken cannot access REST', async () => {
   const dir = fs.mkdtempSync(path.join(tmpBase(), 'ac-p0-auth-'));
+  const pub1 = createFixturePublicDir(dir);
   const daemonNoUiToken = await startAcDaemonServer({
     dataDir: dir,
     pluginRoot: PLUGIN_ROOT,
+    publicDir: pub1,
     defaultCwd: dir,
     disableSdk: true,
     silentHandshake: true,
@@ -134,9 +149,11 @@ test('P0-1: Anonymous index.html is blocked, Sidecar HTML never leaks daemonToke
   });
 
   const dir2 = fs.mkdtempSync(path.join(tmpBase(), 'ac-p0-sidecar-'));
+  const pub2 = createFixturePublicDir(dir2);
   const daemonWithSidecar = await startAcDaemonServer({
     dataDir: dir2,
     pluginRoot: PLUGIN_ROOT,
+    publicDir: pub2,
     defaultCwd: dir2,
     disableSdk: true,
     silentHandshake: true,
@@ -698,10 +715,12 @@ test('Round-3 hardening: malformed null hook cannot crash daemon, Sidecar/DATA e
 
 test('v0.2.1 Sidecar Transparent Proxy Mode shares primary daemon panes without exit-1 crash and rewrites asset tokens', async () => {
   const dir = fs.mkdtempSync(path.join(tmpBase(), 'ac-sidecar-proxy-'));
+  const pub = createFixturePublicDir(dir);
   // 1. Primary headless daemon starts first (like MCP ac_open_panel)
   const primary = await startAcDaemonServer({
     dataDir: dir,
     pluginRoot: PLUGIN_ROOT,
+    publicDir: pub,
     defaultCwd: dir,
     disableSdk: true,
     silentHandshake: true,
@@ -713,6 +732,7 @@ test('v0.2.1 Sidecar Transparent Proxy Mode shares primary daemon panes without 
   const sidecar = await startAcDaemonServer({
     dataDir: dir,
     pluginRoot: PLUGIN_ROOT,
+    publicDir: pub,
     defaultCwd: dir,
     disableSdk: true,
     silentHandshake: true,
@@ -751,6 +771,71 @@ test('v0.2.1 Sidecar Transparent Proxy Mode shares primary daemon panes without 
   } finally {
     await sidecar.close();
     await primary.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Unified MCP App layout has no duplicate sidecar manifest and persists last active workspace cwd', async () => {
+  assert.equal(
+    fs.existsSync(path.join(PLUGIN_ROOT, 'sidecars')),
+    false,
+    'plugins/ac/sidecars must not exist when unified on MCP App (avoids duplicate Aux Pane tab)',
+  );
+  assert.equal(
+    fs.existsSync(path.join(PLUGIN_ROOT, 'runtime', 'daemon.mjs')),
+    true,
+    'Bundled persistent daemon must exist at plugins/ac/runtime/daemon.mjs',
+  );
+
+  const dir = fs.mkdtempSync(path.join(tmpBase(), 'ac-last-cwd-'));
+  const projectA = path.join(dir, 'project-a');
+  const wtDir = path.join(projectA, '.worktrees', 'ac-claude-demo');
+  fs.mkdirSync(wtDir, { recursive: true });
+
+  const daemon1 = await startAcDaemonServer({
+    dataDir: dir,
+    pluginRoot: PLUGIN_ROOT,
+    defaultCwd: dir,
+    disableSdk: true,
+    silentHandshake: true,
+    sidecarUiToken: '',
+    port: 0,
+  });
+
+  let daemon2 = null;
+  try {
+    // Bootstrap with explicit projectA persists last-workspace.json
+    const b1 = await httpGet(daemon1.port, `/api/bootstrap?cwd=${encodeURIComponent(projectA)}`, {
+      Authorization: `Bearer ${daemon1.daemonToken}`,
+    });
+    assert.equal(b1.status, 200);
+    assert.equal(b1.json.cwd, projectA);
+
+    // Bootstrapping inside a .worktrees path must NOT overwrite persisted main projectA
+    const bWt = await httpGet(daemon1.port, `/api/bootstrap?cwd=${encodeURIComponent(wtDir)}`, {
+      Authorization: `Bearer ${daemon1.daemonToken}`,
+    });
+    assert.equal(bWt.status, 200);
+    assert.equal(bWt.json.cwd, wtDir);
+
+    await daemon1.close();
+
+    // Cold restart with NO defaultCwd recovers persisted projectA!
+    daemon2 = await startAcDaemonServer({
+      dataDir: dir,
+      pluginRoot: PLUGIN_ROOT,
+      disableSdk: true,
+      silentHandshake: true,
+      sidecarUiToken: '',
+      port: 0,
+    });
+    const b2 = await httpGet(daemon2.port, '/api/bootstrap', {
+      Authorization: `Bearer ${daemon2.daemonToken}`,
+    });
+    assert.equal(b2.status, 200);
+    assert.equal(b2.json.cwd, projectA);
+  } finally {
+    if (daemon2) await daemon2.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

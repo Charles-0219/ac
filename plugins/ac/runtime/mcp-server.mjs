@@ -43,7 +43,9 @@ import {
 } from './lib/runners.mjs';
 import {
   loadWorkspaceConfig,
+  readLastWorkspaceCwd,
   resolveDataDir,
+  saveLastWorkspaceCwd,
   saveWorkspaceConfig,
 } from './lib/state.mjs';
 
@@ -64,8 +66,17 @@ function parseArgFlag(prefix) {
 
 const DATA_DIR = resolveDataDir(parseArgFlag('--data-dir=') || process.env.PLUGIN_DATA || '');
 
+function isWorktreePath(p) {
+  return String(p || '').includes(`${path.sep}.worktrees${path.sep}`);
+}
+
 function defaultCwd(args) {
-  return path.resolve(args?.cwd || process.env.AC_DEFAULT_CWD || process.cwd());
+  if (args?.cwd) {
+    const resolved = path.resolve(args.cwd);
+    if (!isWorktreePath(resolved)) saveLastWorkspaceCwd(resolved, DATA_DIR);
+    return resolved;
+  }
+  return path.resolve(process.env.AC_DEFAULT_CWD || readLastWorkspaceCwd(DATA_DIR) || process.cwd());
 }
 
 const TOOLS = [
@@ -469,8 +480,8 @@ async function executeTool(name, args = {}) {
       paneCount = 2;
     }
     return textResult(
-      `AC BSP Workbench is active on daemon port ${res.daemon.port} (${paneCount} live pane(s)). You can also toggle the Aux Pane directly with [AC](sidecar://ac/ac_panel/).`,
-      { ok: true, cwd, paneCount, sidecarLink: 'sidecar://ac/ac_panel/' },
+      `AC Workbench is active on daemon port ${res.daemon.port} (${paneCount} live pane(s)) for workspace \`${cwd}\`.`,
+      { ok: true, cwd, paneCount },
     );
   }
 
@@ -811,11 +822,16 @@ async function executeTool(name, args = {}) {
 
   // --- App-Only Hidden PTY Tools ---
   if (name === 'ac_pty_bootstrap') {
+    const explicitOrPersisted =
+      args?.cwd || process.env.AC_DEFAULT_CWD || readLastWorkspaceCwd(DATA_DIR) || '';
+    const pathname = explicitOrPersisted
+      ? `/api/bootstrap?cwd=${encodeURIComponent(path.resolve(explicitOrPersisted))}`
+      : '/api/bootstrap';
     const res = await callDaemon({
       pluginRoot: PLUGIN_ROOT,
       dataDir: DATA_DIR,
       method: 'GET',
-      pathname: `/api/bootstrap?cwd=${encodeURIComponent(cwd)}`,
+      pathname,
     });
     // Defense-in-depth at MCP boundary: reject any legacy daemon response carrying master daemonToken!
     if (res.data?.wsUrl && String(res.data.wsUrl).includes('daemonToken=')) {

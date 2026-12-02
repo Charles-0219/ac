@@ -20,7 +20,9 @@ import { PtyManager } from './lib/pty-manager.mjs';
 import {
   loadWorkspaceConfig,
   readDaemonInfo,
+  readLastWorkspaceCwd,
   resolveDataDir,
+  saveLastWorkspaceCwd,
   saveWorkspaceConfig,
   writeDaemonInfo,
   writeHandoffFile,
@@ -244,7 +246,21 @@ export async function startAcDaemonServer(options = {}) {
     });
   }
 
-  let activeWorkspaceCwd = options.defaultCwd || process.env.AC_DEFAULT_CWD || process.cwd();
+  let activeWorkspaceCwd =
+    options.defaultCwd ||
+    process.env.AC_DEFAULT_CWD ||
+    readLastWorkspaceCwd(dataDir) ||
+    process.cwd();
+
+  function rememberWorkspaceCwd(candidate) {
+    if (!candidate) return activeWorkspaceCwd;
+    if (String(candidate).includes(`${path.sep}.worktrees${path.sep}`)) {
+      return path.resolve(candidate);
+    }
+    const saved = saveLastWorkspaceCwd(candidate, dataDir);
+    if (saved) activeWorkspaceCwd = saved;
+    return activeWorkspaceCwd;
+  }
 
   function verifyAuth(req, urlObj) {
     const { bearer, sidecarHeader, queryToken, queryDaemonToken } = extractRequestTokens(req, urlObj);
@@ -470,8 +486,8 @@ export async function startAcDaemonServer(options = {}) {
       }
 
       if (req.method === 'GET' && pathname === '/api/bootstrap') {
-        const cwd = urlObj.searchParams.get('cwd') || activeWorkspaceCwd;
-        activeWorkspaceCwd = cwd;
+        const requestedCwd = urlObj.searchParams.get('cwd') || '';
+        const cwd = requestedCwd ? rememberWorkspaceCwd(requestedCwd) : activeWorkspaceCwd;
         const envInfo = detectEnvironment();
         const wsConfig = loadWorkspaceConfig(cwd, dataDir);
         const panes = ptyManager.listPanes();
@@ -533,7 +549,9 @@ export async function startAcDaemonServer(options = {}) {
 
       if (req.method === 'POST' && pathname === '/api/panes/spawn') {
         const body = await readJsonBody(req);
-        if (body.cwd) activeWorkspaceCwd = body.cwd;
+        if (body.cwd && !body.isWorktree && !String(body.cwd).includes(`${path.sep}.worktrees${path.sep}`)) {
+          rememberWorkspaceCwd(body.cwd);
+        }
         const summary = ptyManager.spawnPane({ ...body, cwd: body.cwd || activeWorkspaceCwd });
         sendJson(
           res,

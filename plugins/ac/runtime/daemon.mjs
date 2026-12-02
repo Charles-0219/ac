@@ -6176,6 +6176,37 @@ function saveWorkspaceConfig(cwd, patch, dataDir = resolveDataDir()) {
 function getDaemonDiscoveryPath(dataDir = resolveDataDir()) {
   return path3.join(dataDir, "daemon.json");
 }
+function getLastWorkspacePath(dataDir = resolveDataDir()) {
+  return path3.join(dataDir, "last-workspace.json");
+}
+function saveLastWorkspaceCwd(cwd, dataDir = resolveDataDir()) {
+  if (!cwd) return "";
+  const resolved = path3.resolve(String(cwd));
+  if (resolved === path3.parse(resolved).root) return "";
+  try {
+    if (!fs3.existsSync(resolved) || !fs3.statSync(resolved).isDirectory()) return "";
+  } catch {
+    return "";
+  }
+  atomicWriteJson(
+    getLastWorkspacePath(dataDir),
+    { cwd: resolved, updatedAt: (/* @__PURE__ */ new Date()).toISOString() },
+    384
+  );
+  return resolved;
+}
+function readLastWorkspaceCwd(dataDir = resolveDataDir()) {
+  const stored = readJsonSafe(getLastWorkspacePath(dataDir), null);
+  const candidate = typeof stored?.cwd === "string" ? stored.cwd.trim() : "";
+  if (!candidate) return "";
+  try {
+    if (fs3.existsSync(candidate) && fs3.statSync(candidate).isDirectory()) {
+      return candidate;
+    }
+  } catch {
+  }
+  return "";
+}
 function writeDaemonInfo(info, dataDir = resolveDataDir()) {
   atomicWriteJson(getDaemonDiscoveryPath(dataDir), info, 384);
 }
@@ -7525,7 +7556,16 @@ async function startAcDaemonServer(options = {}) {
       }
     });
   }
-  let activeWorkspaceCwd = options.defaultCwd || process.env.AC_DEFAULT_CWD || process.cwd();
+  let activeWorkspaceCwd = options.defaultCwd || process.env.AC_DEFAULT_CWD || readLastWorkspaceCwd(dataDir) || process.cwd();
+  function rememberWorkspaceCwd(candidate) {
+    if (!candidate) return activeWorkspaceCwd;
+    if (String(candidate).includes(`${path7.sep}.worktrees${path7.sep}`)) {
+      return path7.resolve(candidate);
+    }
+    const saved = saveLastWorkspaceCwd(candidate, dataDir);
+    if (saved) activeWorkspaceCwd = saved;
+    return activeWorkspaceCwd;
+  }
   function verifyAuth(req, urlObj) {
     const { bearer, sidecarHeader, queryToken, queryDaemonToken } = extractRequestTokens(req, urlObj);
     if (constantTimeEquals(bearer, daemonToken) || constantTimeEquals(queryDaemonToken, daemonToken)) {
@@ -7719,8 +7759,8 @@ async function startAcDaemonServer(options = {}) {
         return;
       }
       if (req.method === "GET" && pathname === "/api/bootstrap") {
-        const cwd = urlObj.searchParams.get("cwd") || activeWorkspaceCwd;
-        activeWorkspaceCwd = cwd;
+        const requestedCwd = urlObj.searchParams.get("cwd") || "";
+        const cwd = requestedCwd ? rememberWorkspaceCwd(requestedCwd) : activeWorkspaceCwd;
         const envInfo = detectEnvironment();
         const wsConfig = loadWorkspaceConfig(cwd, dataDir);
         const panes = ptyManager.listPanes();
@@ -7774,7 +7814,9 @@ async function startAcDaemonServer(options = {}) {
       }
       if (req.method === "POST" && pathname === "/api/panes/spawn") {
         const body = await readJsonBody(req);
-        if (body.cwd) activeWorkspaceCwd = body.cwd;
+        if (body.cwd && !body.isWorktree && !String(body.cwd).includes(`${path7.sep}.worktrees${path7.sep}`)) {
+          rememberWorkspaceCwd(body.cwd);
+        }
         const summary = ptyManager.spawnPane({ ...body, cwd: body.cwd || activeWorkspaceCwd });
         sendJson(
           res,

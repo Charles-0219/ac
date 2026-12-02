@@ -115,6 +115,15 @@ test('MCP server full JSON-RPC handshake, ui:// resource, ac_setup, ac_adversari
     assert.equal(openTool._meta.ui.resourceUri, 'ui://ac/workbench.html');
     assert.equal(openTool._meta['com.google.antigravity/ui'].entrypoints.length, 2);
 
+    const openRes = await rpc('tools/call', {
+      name: 'ac_open_panel',
+      arguments: { cwd: repoDir },
+    });
+    assert.equal(openRes.result.structuredContent.ok, true);
+    assert.equal(openRes.result.structuredContent.cwd, repoDir);
+    assert.ok(!openRes.result.content[0].text.includes('sidecar://'));
+    assert.equal(openRes.result.structuredContent.sidecarLink, undefined);
+
     const readUi = await rpc('resources/read', { uri: 'ui://ac/workbench.html' });
     const uiItem = readUi.result.contents[0];
     assert.equal(uiItem.mimeType, 'text/html;profile=mcp-app');

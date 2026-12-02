@@ -89,6 +89,41 @@ export function getDaemonDiscoveryPath(dataDir = resolveDataDir()) {
   return path.join(dataDir, 'daemon.json');
 }
 
+export function getLastWorkspacePath(dataDir = resolveDataDir()) {
+  return path.join(dataDir, 'last-workspace.json');
+}
+
+export function saveLastWorkspaceCwd(cwd, dataDir = resolveDataDir()) {
+  if (!cwd) return '';
+  const resolved = path.resolve(String(cwd));
+  if (resolved === path.parse(resolved).root) return '';
+  try {
+    if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) return '';
+  } catch {
+    return '';
+  }
+  atomicWriteJson(
+    getLastWorkspacePath(dataDir),
+    { cwd: resolved, updatedAt: new Date().toISOString() },
+    0o600,
+  );
+  return resolved;
+}
+
+export function readLastWorkspaceCwd(dataDir = resolveDataDir()) {
+  const stored = readJsonSafe(getLastWorkspacePath(dataDir), null);
+  const candidate = typeof stored?.cwd === 'string' ? stored.cwd.trim() : '';
+  if (!candidate) return '';
+  try {
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isDirectory()) {
+      return candidate;
+    }
+  } catch {
+    // ignore stale/inaccessible directory
+  }
+  return '';
+}
+
 export function writeDaemonInfo(info, dataDir = resolveDataDir()) {
   atomicWriteJson(getDaemonDiscoveryPath(dataDir), info, 0o600);
 }

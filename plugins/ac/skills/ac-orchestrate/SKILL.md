@@ -15,7 +15,7 @@ Use `ac-orchestrate` when AGY should act as the chief orchestrator across **Clau
 
 1. **Clarify & Spec (Phase 1 — AGY)**:
    - Explore the repository briefly and write crisp acceptance criteria (`spec`).
-   - Optionally open the live BSP panel with `ac_open_panel` and surface `[AC](sidecar://ac/ac_panel/)` so the user can watch or take over at any time.
+   - Optionally open the live BSP panel with `ac_open_panel(cwd=...)` so the user can watch or take over live in **AC Workbench** at any time.
 2. **Choose Strategy (Dynamic Smart Routing)**:
    - `auto` (default): `ac_orchestrate` inspects the goal and automatically routes:
      - Architecture / multi-file refactors / frontend -> `claude-impl-codex-review`

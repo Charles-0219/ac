@@ -1,15 +1,15 @@
 # AC — Antigravity + Codex TUI + Claude Code TUI 工作台与三端自动编排插件
 
-> **English Overview**: **AC** is an open-source, zero-native-compile Google Antigravity plugin that embeds live **Codex TUI** and **Claude Code TUI** directly inside Antigravity in a **dual-entrypoint BSP terminal workbench** (Full-Page Left Sidebar `Global` MCP App + Right `Aux Pane` Sidecar sharing the same persistent PTY daemon), paired with an AGY-led **dynamic 3-way orchestrator** (`Plan → Impl → Redacted Adversarial Review → Auto-Repair`, plus parallel **Dual-Worktree Race**), **OAuth subscription protection**, and **non-invasive session hooks**. Inspired by OpenAI's [`codex-plugin-cc`](https://github.com/openai/codex-plugin-cc) and Antigravity's native sidecar/MCP-App architecture.
+> **English Overview**: **AC** is an open-source, zero-native-compile Google Antigravity plugin that embeds live **Codex TUI** and **Claude Code TUI** directly inside Antigravity in a **unified dual-entrypoint MCP App BSP terminal workbench** (Full-Page Left Sidebar `global` + Right `aux_pane` sharing the same persistent PTY daemon), paired with an AGY-led **dynamic 3-way orchestrator** (`Plan → Impl → Redacted Adversarial Review → Auto-Repair`, plus parallel **Dual-Worktree Race**), **OAuth subscription protection**, and **non-invasive session hooks**. Inspired by OpenAI's [`codex-plugin-cc`](https://github.com/openai/codex-plugin-cc) and Antigravity's native MCP-App architecture.
 
 ---
 
 ## 核心特性
 
-- **双入口共享活体会话 (`Global` + `Aux Pane`)**
-  - **左侧边栏全页 (`Global MCP App`)**：占满主画布的宽屏 BSP 多窗格工作台（默认可并排运行 `Claude Code TUI | Codex TUI | Shell`）。
-  - **聊天右侧辅助栏 (`Aux Pane Sidecar`)**：边和 Antigravity 对话边实时围观双 TUI，支持聊天内一键打开胶囊 `[AC](sidecar://ac/ac_panel/)` 与划词 **「引用 → AGY」**。
-  - **后台常驻 PTY 守护进程**：内置零原生编译 Python 3 标准库 PTY 桥（无需 `node-pty`，不强依赖 `tmux`）+ `@xterm/headless` 屏幕快照。切页、折叠 `0×0` 侧栏、切换对话甚至重载 MCP Server，**活体 Claude/Codex 会话均不断线、不丢屏**。
+- **双入口统一活体工作台 (`Global` + `Aux Pane` MCP App)**
+  - **左侧边栏全页 (`global`)**：占满主画布的宽屏 BSP 多窗格工作台（默认可并排运行 `Claude Code TUI | Codex TUI | Shell`）。
+  - **聊天右侧辅助栏 (`aux_pane`)**：调用 `ac_open_panel` 自动弹出并聚焦，边和 Antigravity 对话边实时围观双 TUI，原生支持划词 **「引用 → AGY」**（上下文胶囊 `updateModelContext`）与 Antigravity 明暗主题实时同步；并持久化最近活跃工作区路径。
+  - **按需独立常驻 PTY 守护进程**：内置零原生编译 Python 3 标准库 PTY 桥（无需 `node-pty`，不强依赖 `tmux`）+ `@xterm/headless` 屏幕快照。切页、折叠 `0×0` 侧栏、切换对话甚至重载 MCP Server，**活体 Claude/Codex 会话均不断线、不丢屏**。
 - **纯净 BSP 多窗格终端体验**
   - **扁平几何零重载分屏**：新建、关闭、最大化 (`⤢`)、隐藏保活 (`—`) 均仅更新 CSS 坐标，绝不销毁终端实例。
   - **开箱即用的 Webview / macOS 中文输入法防坑**：完整保护 `e.isComposing || keyCode === 229` 拼音选词、`Tab`/`Shift+Tab` 焦点锁定、`Shift+Enter` 多行输入、`@xterm/addon-unicode11` 宽字符对齐、`0×0` 缩放防抖、剪贴板截图落盘注入，并附带 `Cmd+K` 可呼出的原生中文安全输入抽屉。
@@ -104,8 +104,7 @@ agy+codex/
     ├── plugin.json
     ├── mcp_config.json         # ac-hub MCP Server (Global + Aux MCP App + 编排工具)
     ├── hooks.json              # SessionStart + 可选 Stop Review Gate
-    ├── sidecars/ac_panel/      # 常驻 Sidecar (Aux Pane HTTP Long-Poll + Local WS)
-    ├── runtime/                # mcp-server.mjs, cli.mjs, pty_bridge.py, hooks/, ui/global-app.html
+    ├── runtime/                # mcp-server.mjs, daemon.mjs, cli.mjs, pty_bridge.py, hooks/, ui/global-app.html
     ├── skills/                 # 7 个核心技能 (ac-orchestrate / ac-panel / ac-review / ...)
     ├── agents/                 # 3 个专属子代理 (ac-codex-rescue / ac-claude-worker / ac-adversarial-reviewer)
     ├── prompts/ & schemas/     # 去锚定对抗审查、赛马评审、Stop 门禁与强类型 JSON Schema

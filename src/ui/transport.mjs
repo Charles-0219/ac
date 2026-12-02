@@ -27,12 +27,13 @@ export { encodeBase64Utf8, decodeBase64Bytes };
  *   with automatic fallback to multiplexed `app.callServerTool()` (strictly <= 3 concurrent calls < 4 cap).
  */
 export class AcTransport {
-  constructor({ onData, onSnapshot, onPanes, onEvent, onStatus }) {
+  constructor({ onData, onSnapshot, onPanes, onEvent, onStatus, onWorkspaceChange }) {
     this.onData = onData;
     this.onSnapshot = onSnapshot;
     this.onPanes = onPanes;
     this.onEvent = onEvent;
     this.onStatus = onStatus;
+    this.onWorkspaceChange = onWorkspaceChange;
 
     this.boot = window.__AC_BOOT__ || { mode: 'mcp-app' };
     this.mode = this.boot.mode === 'sidecar' ? 'sidecar' : 'mcp-app';
@@ -122,8 +123,17 @@ export class AcTransport {
       if (ctx?.theme) applyDocumentTheme(ctx.theme);
       if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
     };
-    this.mcpApp.ontoolinput = () => {};
-    this.mcpApp.ontoolresult = () => {};
+    this.mcpApp.ontoolinput = ({ arguments: args } = {}) => {
+      if (typeof args?.cwd === 'string' && args.cwd.trim()) {
+        this.onWorkspaceChange?.(args.cwd.trim());
+      }
+    };
+    this.mcpApp.ontoolresult = (result) => {
+      const nextCwd = result?.structuredContent?.cwd;
+      if (typeof nextCwd === 'string' && nextCwd.trim()) {
+        this.onWorkspaceChange?.(nextCwd.trim());
+      }
+    };
 
     await this.mcpApp.connect();
     const ctx = this.mcpApp.getHostContext?.();

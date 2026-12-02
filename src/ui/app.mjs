@@ -603,6 +603,12 @@ async function init() {
       state.transportKind = kind;
       renderHeaderAndBars();
     },
+    onWorkspaceChange: (nextCwd) => {
+      if (nextCwd && nextCwd !== state.cwd) {
+        state.cwd = nextCwd;
+        renderHeaderAndBars();
+      }
+    },
   });
 
   try {
