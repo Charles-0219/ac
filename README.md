@@ -1,0 +1,120 @@
+# AC — Antigravity + Codex TUI + Claude Code TUI 工作台与三端自动编排插件
+
+> **English Overview**: **AC** is an open-source, zero-native-compile Google Antigravity plugin that embeds live **Codex TUI** and **Claude Code TUI** directly inside Antigravity in a **dual-entrypoint BSP terminal workbench** (Full-Page Left Sidebar `Global` MCP App + Right `Aux Pane` Sidecar sharing the same persistent PTY daemon), paired with an AGY-led **dynamic 3-way orchestrator** (`Plan → Impl → Redacted Adversarial Review → Auto-Repair`, plus parallel **Dual-Worktree Race**), **OAuth subscription protection**, and **non-invasive session hooks**. Inspired by OpenAI's [`codex-plugin-cc`](https://github.com/openai/codex-plugin-cc) and Antigravity's native sidecar/MCP-App architecture.
+
+---
+
+## 核心特性
+
+- **双入口共享活体会话 (`Global` + `Aux Pane`)**
+  - **左侧边栏全页 (`Global MCP App`)**：占满主画布的宽屏 BSP 多窗格工作台（默认可并排运行 `Claude Code TUI | Codex TUI | Shell`）。
+  - **聊天右侧辅助栏 (`Aux Pane Sidecar`)**：边和 Antigravity 对话边实时围观双 TUI，支持聊天内一键打开胶囊 `[AC](sidecar://ac/ac_panel/)` 与划词 **「引用 → AGY」**。
+  - **后台常驻 PTY 守护进程**：内置零原生编译 Python 3 标准库 PTY 桥（无需 `node-pty`，不强依赖 `tmux`）+ `@xterm/headless` 屏幕快照。切页、折叠 `0×0` 侧栏、切换对话甚至重载 MCP Server，**活体 Claude/Codex 会话均不断线、不丢屏**。
+- **纯净 BSP 多窗格终端体验**
+  - **扁平几何零重载分屏**：新建、关闭、最大化 (`⤢`)、隐藏保活 (`—`) 均仅更新 CSS 坐标，绝不销毁终端实例。
+  - **开箱即用的 Webview / macOS 中文输入法防坑**：完整保护 `e.isComposing || keyCode === 229` 拼音选词、`Tab`/`Shift+Tab` 焦点锁定、`Shift+Enter` 多行输入、`@xterm/addon-unicode11` 宽字符对齐、`0×0` 缩放防抖、剪贴板截图落盘注入，并附带 `Cmd+K` 可呼出的原生中文安全输入抽屉。
+- **深度自动编排 + 动态智能路由 + 高自治闭环**
+  - **动态路由 (`ac_orchestrate`)**：AGY 根据任务特征动态指派谁写谁审（`claude-impl-codex-review` / `codex-impl-claude-review`），或一键启动 **双端 Worktree 赛马 (`dual-worktree-race`)** 并行实现后盲审择优。
+  - **高自治自动闭环 + 5 重熔断保护**：支持最多 **4 轮**（可配 `1–5` 轮）自动修复循环、去锚定对抗审查（Redaction Rule，剥离作者自述仅审规格+真实 Diff）、连续重复发现熔断、25s 阻塞看门狗（零轮询 `ac_wait_event`）与**人类打字/人工接管即时抢占锁**。
+  - **破坏性命令安全底线**：常规编辑/测试全自动放行，但对 `git push --force`、`rm -rf`（根/家/上级/通配目录）及工作区外写入强制拦截。
+- **共享工作区 + 一键隔离 Git Worktree**
+  - 默认共享目录带「单写者冲突提醒 + 只读审查者」保护；一键创建的独立 Worktree 自动**携带当前未提交脏改动**、同步 `.env` / `.worktreeinclude`、禁用共享 `git stash`，并支持一键合回主分支与清理。
+- **OAuth 订阅保护 + 非侵入式会话 Hook**
+  - 默认在托管 PTY 中剥离环境里杂散的 `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`，防止绕过你的 Claude Pro/Max 或 ChatGPT Plus/Pro 订阅误走 API 扣费（顶栏可一键切换）。
+  - Claude 通过行内 `--settings` 临时注入 HTTP Hooks，Codex 通过 `-c` + JSONL Rollout 追踪，**绝不修改你的全局 `~/.claude/settings.json` 与 `~/.codex/config.toml`**。
+  - 完整保留 `openai/codex-plugin-cc` 能力：`ac_review`、`ac_adversarial_review`、`ac_rescue`（含 `spark` → `gpt-5.3-codex-spark` 别名）、`ac_job_status`/`result`/`cancel`、`ac_setup` 与默认关闭的可选 `Stop` 审查门禁。
+
+---
+
+## 环境要求
+
+- **Google Antigravity 2.0**（已安装 `agy` CLI）
+- **Node.js >= 20**（构建与运行）
+- **Python 3**（macOS / Linux 系统自带，用于零编译 POSIX PTY 桥接）
+- **OpenAI Codex CLI**（`npm install -g @openai/codex` && `codex login`）
+- **Anthropic Claude Code CLI**（`claude login`）
+
+---
+
+## 快速安装与验证
+
+### 方式一：直接通过 Antigravity CLI 校验 / 克隆安装
+
+```bash
+# 校验远程 GitHub 插件包
+agy plugin validate --strict https://github.com/Charles-0219/ac/tree/main/plugins/ac
+
+# 克隆并一键安装到本机 Antigravity (~/.gemini/config/plugins/ac)
+git clone https://github.com/Charles-0219/ac.git
+cd ac
+npm run install-local
+```
+
+### 方式二：从源码重新构建并运行全量测试
+
+```bash
+# 1. 安装构建期依赖并打包零依赖离线插件包 plugins/ac/
+npm install
+npm run build
+
+# 2. 运行全套自动化单元测试与集成测试
+npm test
+
+# 3. 使用 Antigravity 官方插件严格校验器检查（0 Errors, 0 Warnings）
+npm run validate
+
+# 4. 一键安装到本机 Antigravity (~/.gemini/config/plugins/ac)
+npm run install-local
+```
+
+卸载清理：
+
+```bash
+npm run uninstall-local
+```
+
+---
+
+## 快捷键速查（BSP 终端工作台）
+
+| 快捷键 | 功能 |
+| :--- | :--- |
+| `Alt + 1..4` | 快速切换焦点到第 1–4 个可见窗格 |
+| `Ctrl + \` | 在可见窗格间循环切换焦点 |
+| `Cmd + Shift + U` | 瞬间跳转到任意「待审批 (`waiting_approval`)」窗格 |
+| `Cmd + K` | 呼出 / 收起底部原生中文安全输入抽屉（支持粘贴图片自动落盘） |
+| `Tab` / `Shift + Tab` | 锁定在 TUI 内部（完整保留 Claude Code 模式切换，绝不逃出面板） |
+| `Shift + Enter` | 在 Claude / Codex 输入框内换行 |
+
+---
+
+## 仓库架构
+
+```text
+agy+codex/
+├── src/
+│   ├── daemon/                 # 持久化 PTY 守护内核、Git/Worktree、OAuth/Hook、动态编排引擎
+│   └── ui/                     # 扁平几何 BSP 引擎、xterm.js 硬化封装、双通道传输层
+├── scripts/
+│   ├── build.mjs               # esbuild 离线打包器（产出零 node_modules 的 plugins/ac/）
+│   ├── install.sh              # 校验并安装至 ~/.gemini/config/plugins/ac
+│   └── uninstall.sh            # 本地卸载脚本
+├── tests/                      # 基于 node:test + Mock CLI 的全覆盖自动化测试
+└── plugins/ac/                 # 纯净可分发的 Antigravity 原生插件包
+    ├── plugin.json
+    ├── mcp_config.json         # ac-hub MCP Server (Global + Aux MCP App + 编排工具)
+    ├── hooks.json              # SessionStart + 可选 Stop Review Gate
+    ├── sidecars/ac_panel/      # 常驻 Sidecar (Aux Pane HTTP Long-Poll + Local WS)
+    ├── runtime/                # mcp-server.mjs, cli.mjs, pty_bridge.py, hooks/, ui/global-app.html
+    ├── skills/                 # 7 个核心技能 (ac-orchestrate / ac-panel / ac-review / ...)
+    ├── agents/                 # 3 个专属子代理 (ac-codex-rescue / ac-claude-worker / ac-adversarial-reviewer)
+    ├── prompts/ & schemas/     # 去锚定对抗审查、赛马评审、Stop 门禁与强类型 JSON Schema
+    ├── rules/AGENTS.md         # 常驻协同与安全规则
+    └── assets/logo.svg         # AC 矢量 Logo
+```
+
+---
+
+## License
+
+MIT

@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "ac-hub": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/runtime/mcp-server.mjs",
+        "--data-dir=${PLUGIN_DATA}"
+      ]
+    }
+  }
+}

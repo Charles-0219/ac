@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="AC Logo">
+  <defs>
+    <linearGradient id="acGrad" x1="14" y1="14" x2="114" y2="114" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="50%" stop-color="#6366F1" />
+      <stop offset="100%" stop-color="#F59E0B" />
+    </linearGradient>
+  </defs>
+  <!-- Outer rounded terminal frame with ~11% baked margin -->
+  <rect x="14" y="14" width="100" height="100" rx="22" fill="#0F172A" stroke="url(#acGrad)" stroke-width="5" />
+  <!-- Subtle BSP vertical split divider -->
+  <line x1="64" y1="22" x2="64" y2="106" stroke="#334155" stroke-width="2" stroke-dasharray="4 4" />
+  <!-- Bold high-contrast A (left pane) and C (right pane) -->
+  <path d="M27 88 L41 40 L48 40 L60 88 M32.5 72 L54.5 72" fill="none" stroke="#38BDF8" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M98 48 C92 40 77 40 72 52 C68 62 68 68 72 78 C77 88 92 88 98 80" fill="none" stroke="#F59E0B" stroke-width="7.5" stroke-linecap="round" />
+  <!-- Status accent dots -->
+  <circle cx="29" cy="27" r="3.2" fill="#38BDF8" />
+  <circle cx="39" cy="27" r="3.2" fill="#22C55E" />
+  <circle cx="99" cy="27" r="3.2" fill="#F59E0B" />
+</svg>

@@ -1,0 +1,20 @@
+{
+  "ac-session-lifecycle": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node ./runtime/hooks/session-start.mjs",
+        "timeout": 5
+      }
+    ]
+  },
+  "ac-stop-review-gate": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./runtime/hooks/stop-review-gate.mjs",
+        "timeout": 600
+      }
+    ]
+  }
+}

@@ -1,0 +1,1004 @@
+#!/usr/bin/env node
+/**
+ * AC Hub MCP Server (Zero-Dependency JSON-RPC 2.0 over Stdio).
+ *
+ * Exposes:
+ *  - SEP-1865 MCP App resource `ui://ac/workbench.html` (global full-page + aux_pane entrypoints)
+ *  - Model-facing 3-way orchestration, dynamic routing, review, adversarial-review, rescue,
+ *    worktree, live pane control, reactive wait, job management, and setup tools
+ *  - App-only hidden PTY transport tools (`visibility: ["app"]`) for zero-token UI communication
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import readline from 'node:readline';
+import { fileURLToPath } from 'node:url';
+import { callDaemon, ensureDaemon, probeRunningDaemon } from './lib/daemon-client.mjs';
+import { detectEnvironment } from './lib/env-auth.mjs';
+import {
+  applyWorktreeToMain,
+  createIsolatedWorktree,
+  isGitRepo,
+  listWorktrees,
+  pruneWorktree,
+} from './lib/git.mjs';
+import {
+  cancelJob,
+  createJobRecord,
+  listJobs,
+  readJobResult,
+  spawnBackgroundWorker,
+} from './lib/jobs.mjs';
+import {
+  chooseDynamicStrategy,
+  listOrchestrationTasks,
+  runAutoOrchestration,
+} from './lib/orchestrator.mjs';
+import { renderReviewMarkdown } from './lib/prompts.mjs';
+import {
+  runAdversarialReview,
+  runClaudeHeadless,
+  runCodexExec,
+  runCodexReview,
+} from './lib/runners.mjs';
+import {
+  loadWorkspaceConfig,
+  resolveDataDir,
+  saveWorkspaceConfig,
+} from './lib/state.mjs';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const PLUGIN_ROOT = path.resolve(__dirname, '..');
+const PROMPTS_DIR = path.join(PLUGIN_ROOT, 'prompts');
+const SCHEMAS_DIR = path.join(PLUGIN_ROOT, 'schemas');
+const CLI_PATH = path.join(PLUGIN_ROOT, 'runtime', 'cli.mjs');
+const APP_URI = 'ui://ac/workbench.html';
+
+function parseArgFlag(prefix) {
+  for (const arg of process.argv.slice(2)) {
+    if (arg.startsWith(prefix)) return arg.slice(prefix.length);
+  }
+  return '';
+}
+
+const DATA_DIR = resolveDataDir(parseArgFlag('--data-dir=') || process.env.PLUGIN_DATA || '');
+
+function defaultCwd(args) {
+  return path.resolve(args?.cwd || process.env.AC_DEFAULT_CWD || process.cwd());
+}
+
+const TOOLS = [
+  {
+    name: 'ac_open_panel',
+    title: 'AC Workbench',
+    description:
+      'Open or focus the unified AC BSP terminal workbench (live Codex TUI + Claude Code TUI + Shell). Supports both full-page left sidebar (`global`) and right side pane (`aux_pane`) sharing the same persistent PTY sessions.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        cwd: { type: 'string', description: 'Optional workspace directory path.' },
+        autoSpawnPair: {
+          type: 'boolean',
+          description: 'If true and no panes are open yet, spawn Claude Code (writer) + Codex (read-only) panes automatically.',
+        },
+      },
+    },
+    _meta: {
+      ui: { resourceUri: APP_URI },
+      'com.google.antigravity/ui': {
+        entrypoints: [
+          { type: 'global', title: 'AC Workbench' },
+          { type: 'aux_pane', title: 'AC Workbench' },
+        ],
+      },
+    },
+  },
+  {
+    name: 'ac_setup',
+    title: 'AC Setup & Diagnostics',
+    description:
+      'Inspect local Claude Code / Codex / Python / OAuth readiness and manage workspace AC settings (reviewGateEnabled, oauthProtected, maxAutoRounds, allowDestructiveInWorktree).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        cwd: { type: 'string' },
+        action: {
+          type: 'string',
+          enum: ['status', 'enable-review-gate', 'disable-review-gate', 'configure'],
+          description: 'Action to perform (default: status).',
+        },
+        oauthProtected: { type: 'boolean' },
+        maxAutoRounds: { type: 'integer', minimum: 1, maximum: 5 },
+        allowDestructiveInWorktree: { type: 'boolean' },
+      },
+    },
+  },
+  {
+    name: 'ac_orchestrate',
+    title: 'AC Dynamic 3-Way Orchestrator',
+    description:
+      'Run a high-autonomy AGY-led 3-way pipeline (Plan → Impl → Redacted Adversarial Review → Auto-Repair up to maxAutoRounds, or Dual-Worktree Race). Dynamically routes work across Claude Code and Codex.',
+    inputSchema: {
+      type: 'object',
+      required: ['goal'],
+      properties: {
+        cwd: { type: 'string' },
+        goal: { type: 'string', description: 'Clear task goal and acceptance criteria.' },
+        spec: { type: 'string', description: 'Optional detailed markdown spec.' },
+        strategy: {
+          type: 'string',
+          enum: ['auto', 'claude-impl-codex-review', 'codex-impl-claude-review', 'dual-worktree-race'],
+          description: 'Routing strategy (default: auto dynamic routing).',
+        },
+        focus: { type: 'string', description: 'Optional adversarial review focus area.' },
+        maxRounds: { type: 'integer', minimum: 1, maximum: 5, description: 'Max auto-repair rounds (default: workspace maxAutoRounds, 4).' },
+        useWorktree: { type: 'boolean', description: 'Run writer inside an isolated dirty-carrying Git worktree.' },
+        model: { type: 'string' },
+        effort: { type: 'string', enum: ['low', 'medium', 'high', 'xhigh'] },
+        background: { type: 'boolean', description: 'Run asynchronously as a tracked background job.' },
+      },
+    },
+  },
+  {
+    name: 'ac_review',
+    title: 'AC Read-Only Code Review',
+    description: 'Run a standard read-only Codex code review against uncommitted changes, a base branch, or a specific commit.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        cwd: { type: 'string' },
+        scope: { type: 'string', enum: ['uncommitted', 'base', 'commit'] },
+        base: { type: 'string' },
+        commit: { type: 'string' },
+        model: { type: 'string' },
+        effort: { type: 'string' },
+        background: { type: 'boolean' },
+      },
+    },
+  },
+  {
+    name: 'ac_adversarial_review',
+    title: 'AC Adversarial Review',
+    description:
+      'Run a steerable, Redacted (author rationale stripped), read-only adversarial review with strict JSON schema findings using Codex (default) or Claude Code.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        cwd: { type: 'string' },
+        reviewer: { type: 'string', enum: ['codex', 'claude'], description: 'Reviewer engine (default: codex).' },
+        scope: { type: 'string', enum: ['uncommitted', 'base', 'commit'] },
+        base: { type: 'string' },
+        commit: { type: 'string' },
+        focus: { type: 'string', description: 'Specific attack surface or risk area to challenge.' },
+        specContext: { type: 'string', description: 'Raw acceptance criteria/spec (do NOT pass implementer rationale).' },
+        model: { type: 'string' },
+        effort: { type: 'string' },
+        background: { type: 'boolean' },
+      },
+    },
+  },
+  {
+    name: 'ac_rescue',
+    title: 'AC Rescue / Task Delegation',
+    description:
+      'Delegate a hard bug investigation, refactor, or bounded coding task to Codex (default) or Claude Code, with sandbox, worktree, model (`spark` alias supported), effort, resume, and background controls.',
+    inputSchema: {
+      type: 'object',
+      required: ['task'],
+      properties: {
+        cwd: { type: 'string' },
+        agent: { type: 'string', enum: ['codex', 'claude'] },
+        task: { type: 'string' },
+        sandbox: { type: 'string', enum: ['workspace-write', 'read-only'] },
+        worktree: { type: 'boolean' },
+        resume: { type: 'boolean' },
+        sessionId: { type: 'string' },
+        fresh: { type: 'boolean' },
+        model: { type: 'string' },
+        effort: { type: 'string' },
+        background: { type: 'boolean' },
+      },
+    },
+  },
+  {
+    name: 'ac_pane_spawn',
+    title: 'Spawn Live TUI Pane',
+    description: 'Spawn a live interactive Claude Code TUI, Codex TUI, or Shell pane inside the persistent AC daemon.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        cwd: { type: 'string' },
+        agent: { type: 'string', enum: ['claude', 'codex', 'shell'] },
+        role: { type: 'string', enum: ['writer', 'reviewer', 'shell'] },
+        sandbox: { type: 'string', enum: ['workspace-write', 'read-only'] },
+        title: { type: 'string' },
+        model: { type: 'string' },
+        effort: { type: 'string' },
+        resumeSessionId: { type: 'string' },
+        worktree: { type: 'boolean' },
+        oauthProtected: { type: 'boolean' },
+      },
+    },
+  },
+  {
+    name: 'ac_pane_send',
+    title: 'Inject Prompt into Live TUI Pane',
+    description:
+      'Safely inject a prompt into a running Claude/Codex TUI pane using Bracketed Paste and automatic `.ac/handoffs/` file-pointer indirection. Respects human takeover & active-typing locks.',
+    inputSchema: {
+      type: 'object',
+      required: ['paneId', 'prompt'],
+      properties: {
+        paneId: { type: 'string' },
+        prompt: { type: 'string' },
+        stageOnly: { type: 'boolean', description: 'Paste into TUI composer without pressing Enter.' },
+        force: { type: 'boolean', description: 'Bypass draft-safety queue (use sparingly).' },
+      },
+    },
+  },
+  {
+    name: 'ac_pane_read',
+    title: 'Read Clean Screen & Transcript of Live Pane',
+    description: 'Read clean ANSI-free text from the real @xterm/headless VT screen buffer plus structured JSONL last assistant message.',
+    inputSchema: {
+      type: 'object',
+      required: ['paneId'],
+      properties: {
+        paneId: { type: 'string' },
+        maxLines: { type: 'integer', minimum: 10, maximum: 200 },
+      },
+    },
+  },
+  {
+    name: 'ac_pane_close',
+    title: 'Hide or Close Live Pane',
+    description: 'Hide a pane (keeping background PTY alive) or terminate and remove it.',
+    inputSchema: {
+      type: 'object',
+      required: ['paneId'],
+      properties: {
+        paneId: { type: 'string' },
+        keepHidden: { type: 'boolean' },
+      },
+    },
+  },
+  {
+    name: 'ac_wait_event',
+    title: 'Reactive Wait for Live Panes',
+    description:
+      'Zero-polling wait until any tracked live pane finishes a turn, requests approval, errors, exits, triggers human takeover, or hits the 25s stall watchdog.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        paneIds: { type: 'array', items: { type: 'string' } },
+        timeoutMs: { type: 'integer', minimum: 1000, maximum: 600000 },
+        stallThresholdMs: { type: 'integer', minimum: 5000, maximum: 180000 },
+      },
+    },
+  },
+  {
+    name: 'ac_worktree_manage',
+    title: 'Manage Isolated Git Worktrees',
+    description: 'List, create (carrying current dirty edits cleanly without git stash), apply back to main, or prune AC Git worktrees.',
+    inputSchema: {
+      type: 'object',
+      required: ['action'],
+      properties: {
+        cwd: { type: 'string' },
+        action: { type: 'string', enum: ['list', 'create', 'apply', 'prune'] },
+        agent: { type: 'string' },
+        slug: { type: 'string' },
+        carryDirty: { type: 'boolean' },
+        worktreePath: { type: 'string' },
+        deleteBranch: { type: 'boolean' },
+        force: { type: 'boolean' },
+      },
+    },
+  },
+  {
+    name: 'ac_job_status',
+    title: 'AC Background Job Status',
+    description: 'List running and recent background AC jobs for the workspace, or inspect one specific jobId.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        cwd: { type: 'string' },
+        jobId: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'ac_job_result',
+    title: 'AC Background Job Result',
+    description: 'Fetch the final structured result, markdown report, and resumable CLI session command for a finished job.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        cwd: { type: 'string' },
+        jobId: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'ac_job_cancel',
+    title: 'Cancel Background AC Job',
+    description: 'Gracefully terminate a running background AC job.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        cwd: { type: 'string' },
+        jobId: { type: 'string' },
+      },
+    },
+  },
+  // --- App-Only Hidden Tools (zero LLM context token bloat!) ---
+  {
+    name: 'ac_pty_bootstrap',
+    description: 'Internal app-only bootstrap RPC.',
+    inputSchema: { type: 'object', properties: { cwd: { type: 'string' } } },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
+    name: 'ac_pty_poll',
+    description: 'Internal app-only multiplexed long-poll RPC.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sinceSeq: { type: 'integer' },
+        paneIds: { type: 'array', items: { type: 'string' } },
+        maxWaitMs: { type: 'integer' },
+      },
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
+    name: 'ac_pty_write',
+    description: 'Internal app-only coalesced PTY input writer.',
+    inputSchema: {
+      type: 'object',
+      required: ['paneId', 'dataB64'],
+      properties: {
+        paneId: { type: 'string' },
+        dataB64: { type: 'string' },
+        isHuman: { type: 'boolean' },
+      },
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
+    name: 'ac_pty_resize',
+    description: 'Internal app-only PTY resize RPC.',
+    inputSchema: {
+      type: 'object',
+      required: ['paneId', 'cols', 'rows'],
+      properties: {
+        paneId: { type: 'string' },
+        cols: { type: 'integer' },
+        rows: { type: 'integer' },
+      },
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
+    name: 'ac_pty_control',
+    description: 'Internal app-only control RPC (takeover, config, image upload, handoff).',
+    inputSchema: {
+      type: 'object',
+      required: ['action'],
+      properties: {
+        action: { type: 'string' },
+        paneId: { type: 'string' },
+        enabled: { type: 'boolean' },
+        cwd: { type: 'string' },
+        ext: { type: 'string' },
+        dataB64: { type: 'string' },
+        prefix: { type: 'string' },
+        content: { type: 'string' },
+        oauthProtected: { type: 'boolean' },
+        reviewGateEnabled: { type: 'boolean' },
+        maxAutoRounds: { type: 'integer' },
+      },
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+];
+
+async function getResourceMetadata() {
+  let daemon = await probeRunningDaemon(DATA_DIR);
+  if (!daemon) {
+    try {
+      daemon = await ensureDaemon({ pluginRoot: PLUGIN_ROOT, dataDir: DATA_DIR });
+    } catch {
+      daemon = null;
+    }
+  }
+  const connectDomains = daemon?.port
+    ? [`ws://127.0.0.1:${daemon.port}`, `http://127.0.0.1:${daemon.port}`]
+    : [];
+  return {
+    ui: {
+      prefersBorder: false,
+      csp: {
+        connectDomains,
+        resourceDomains: [],
+        frameDomains: [],
+        baseUriDomains: [],
+      },
+    },
+  };
+}
+
+function textResult(text, structured = null, isError = false) {
+  return {
+    ...(isError ? { isError: true } : {}),
+    content: [{ type: 'text', text: String(text) }],
+    ...(structured !== null ? { structuredContent: structured } : {}),
+  };
+}
+
+async function executeTool(name, args = {}) {
+  const cwd = defaultCwd(args);
+
+  if (name === 'ac_open_panel') {
+    const res = await callDaemon({
+      pluginRoot: PLUGIN_ROOT,
+      dataDir: DATA_DIR,
+      method: 'GET',
+      pathname: `/api/bootstrap?cwd=${encodeURIComponent(cwd)}`,
+    });
+    const panes = res.data?.panes || [];
+    if (args.autoSpawnPair && panes.length === 0) {
+      await callDaemon({
+        pluginRoot: PLUGIN_ROOT,
+        dataDir: DATA_DIR,
+        method: 'POST',
+        pathname: '/api/panes/spawn',
+        body: { agent: 'claude', role: 'writer', sandbox: 'workspace-write', cwd },
+      });
+      await callDaemon({
+        pluginRoot: PLUGIN_ROOT,
+        dataDir: DATA_DIR,
+        method: 'POST',
+        pathname: '/api/panes/spawn',
+        body: { agent: 'codex', role: 'reviewer', sandbox: 'read-only', cwd },
+      });
+    }
+    return textResult(
+      `AC BSP Workbench is active on daemon port ${res.daemon.port} (${panes.length} live pane(s)). You can also toggle the Aux Pane directly with [AC](sidecar://ac/ac_panel/).`,
+      { ok: true, cwd, paneCount: panes.length, sidecarLink: 'sidecar://ac/ac_panel/' },
+    );
+  }
+
+  if (name === 'ac_setup') {
+    const action = args.action || 'status';
+    let config = loadWorkspaceConfig(cwd, DATA_DIR);
+    if (action === 'enable-review-gate') {
+      config = saveWorkspaceConfig(cwd, { reviewGateEnabled: true }, DATA_DIR);
+    } else if (action === 'disable-review-gate') {
+      config = saveWorkspaceConfig(cwd, { reviewGateEnabled: false }, DATA_DIR);
+    } else if (action === 'configure') {
+      const patch = {};
+      if (typeof args.oauthProtected === 'boolean') patch.oauthProtected = args.oauthProtected;
+      if (typeof args.maxAutoRounds === 'number') patch.maxAutoRounds = args.maxAutoRounds;
+      if (typeof args.allowDestructiveInWorktree === 'boolean') {
+        patch.allowDestructiveInWorktree = args.allowDestructiveInWorktree;
+      }
+      config = saveWorkspaceConfig(cwd, patch, DATA_DIR);
+    }
+    const env = detectEnvironment();
+    const daemon = await probeRunningDaemon(DATA_DIR);
+    const report = {
+      ok: true,
+      cwd,
+      env,
+      config,
+      daemonRunning: Boolean(daemon),
+      daemonPort: daemon?.port || null,
+    };
+    const summary = [
+      `## AC Environment & Configuration`,
+      `- **Claude Code**: ${env.claude.installed ? `${env.claude.version} (${env.claude.path})` : 'NOT FOUND'}`,
+      `- **Codex CLI**: ${env.codex.installed ? `${env.codex.version} (${env.codex.path})` : 'NOT FOUND'}`,
+      `- **Python 3 PTY**: ${env.python3.installed ? env.python3.version : 'NOT FOUND'} | **Node**: ${env.nodeVersion}`,
+      `- **OAuth Subscription Protection**: ${config.oauthProtected ? 'ENABLED (strips stray API keys)' : 'DISABLED (inherits shell API keys)'}`,
+      `- **Stop Review Gate**: ${config.reviewGateEnabled ? 'ENABLED' : 'DISABLED (default)'}`,
+      `- **Max Auto-Repair Rounds**: ${config.maxAutoRounds}`,
+      `- **Persistent Daemon**: ${daemon ? `Running on 127.0.0.1:${daemon.port} (PID ${daemon.pid})` : 'Will auto-start on demand'}`,
+    ].join('\n');
+    return textResult(summary, report);
+  }
+
+  if (name === 'ac_orchestrate') {
+    const strategy = args.strategy === 'auto' ? '' : args.strategy || '';
+    if (args.background) {
+      const routed = chooseDynamicStrategy(args.goal, { explicitStrategy: strategy });
+      const job = createJobRecord(
+        cwd,
+        {
+          kind: 'orchestrate',
+          agent: 'multi',
+          summary: `[${routed.strategy}] ${String(args.goal).slice(0, 120)}`,
+          params: { ...args, strategy: routed.strategy },
+        },
+        DATA_DIR,
+      );
+      const running = spawnBackgroundWorker({ cliScriptPath: CLI_PATH, cwd, jobId: job.jobId, dataDir: DATA_DIR });
+      return textResult(
+        `Started background AC orchestration job \`${running.jobId}\` (strategy: \`${routed.strategy}\`). Track with \`ac_job_status\` / \`ac_job_result\`.`,
+        { ok: true, background: true, job: running },
+      );
+    }
+
+    const out = await runAutoOrchestration({
+      cwd,
+      goal: args.goal,
+      spec: args.spec || '',
+      strategy,
+      maxRounds: args.maxRounds,
+      focus: args.focus || '',
+      model: args.model || '',
+      effort: args.effort || '',
+      useWorktree: Boolean(args.useWorktree),
+      promptsDir: PROMPTS_DIR,
+      schemasDir: SCHEMAS_DIR,
+      dataDir: DATA_DIR,
+    });
+    const text = [
+      `## AC Orchestration — ${out.status.toUpperCase()}`,
+      `- **Task ID**: \`${out.taskId}\``,
+      `- **Strategy**: \`${out.strategy}\` (${out.routeReason})`,
+      out.roundsCompleted !== undefined ? `- **Rounds**: ${out.roundsCompleted}/${out.maxRounds}` : '',
+      out.haltedReason ? `- **Notice**: ${out.haltedReason}` : '',
+      out.judgeSummary ? `\n${out.judgeSummary}` : '',
+      out.finalReview?.review ? `\n${renderReviewMarkdown(out.finalReview.review, { reviewer: out.finalReview.reviewer, targetLabel: out.finalReview.targetLabel, sessionId: out.finalReview.sessionId })}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    return textResult(text, out);
+  }
+
+  if (name === 'ac_review') {
+    if (args.background) {
+      const job = createJobRecord(cwd, { kind: 'review', agent: 'codex', summary: `Review (${args.scope || 'uncommitted'})`, params: args }, DATA_DIR);
+      const running = spawnBackgroundWorker({ cliScriptPath: CLI_PATH, cwd, jobId: job.jobId, dataDir: DATA_DIR });
+      return textResult(`Started background review job \`${running.jobId}\`.`, { ok: true, background: true, job: running });
+    }
+    const wsCfg = loadWorkspaceConfig(cwd, DATA_DIR);
+    const out = await runCodexReview({
+      cwd,
+      scope: args.scope || 'uncommitted',
+      base: args.base || '',
+      commit: args.commit || '',
+      model: args.model || '',
+      effort: args.effort || '',
+      oauthProtected: wsCfg.oauthProtected,
+    });
+    if (out.sessionId) saveWorkspaceConfig(cwd, { lastCodexSessionId: out.sessionId }, DATA_DIR);
+    return textResult(out.output || out.stderr || '(no review output)', out, !out.ok);
+  }
+
+  if (name === 'ac_adversarial_review') {
+    if (args.background) {
+      const job = createJobRecord(
+        cwd,
+        {
+          kind: 'adversarial-review',
+          agent: args.reviewer || 'codex',
+          summary: `Adversarial review (${args.focus || args.scope || 'uncommitted'})`,
+          params: args,
+        },
+        DATA_DIR,
+      );
+      const running = spawnBackgroundWorker({ cliScriptPath: CLI_PATH, cwd, jobId: job.jobId, dataDir: DATA_DIR });
+      return textResult(`Started background adversarial review job \`${running.jobId}\`.`, { ok: true, background: true, job: running });
+    }
+    const wsCfg = loadWorkspaceConfig(cwd, DATA_DIR);
+    const out = await runAdversarialReview({
+      cwd,
+      reviewer: args.reviewer || 'codex',
+      scope: args.scope || 'uncommitted',
+      base: args.base || '',
+      commit: args.commit || '',
+      focus: args.focus || '',
+      specContext: args.specContext || '',
+      model: args.model || '',
+      effort: args.effort || '',
+      oauthProtected: wsCfg.oauthProtected,
+      promptsDir: PROMPTS_DIR,
+      schemasDir: SCHEMAS_DIR,
+    });
+    const md = renderReviewMarkdown(out.review, {
+      reviewer: out.reviewer,
+      targetLabel: out.targetLabel,
+      sessionId: out.sessionId,
+    });
+    return textResult(md, out, !out.ok);
+  }
+
+  if (name === 'ac_rescue') {
+    const agent = args.agent || 'codex';
+    if (args.background) {
+      const job = createJobRecord(
+        cwd,
+        { kind: 'rescue', agent, summary: String(args.task).slice(0, 140), params: args },
+        DATA_DIR,
+      );
+      const running = spawnBackgroundWorker({ cliScriptPath: CLI_PATH, cwd, jobId: job.jobId, dataDir: DATA_DIR });
+      return textResult(`Started background rescue job \`${running.jobId}\` (${agent}).`, { ok: true, background: true, job: running });
+    }
+
+    const wsCfg = loadWorkspaceConfig(cwd, DATA_DIR);
+    let out;
+    if (agent === 'claude') {
+      const resumeId = args.fresh ? '' : args.sessionId || (args.resume ? wsCfg.lastClaudeSessionId : '');
+      out = await runClaudeHeadless({
+        cwd,
+        prompt: args.task,
+        role: args.sandbox === 'read-only' ? 'reviewer' : 'writer',
+        permissionMode: args.sandbox === 'read-only' ? 'plan' : 'acceptEdits',
+        model: args.model || '',
+        resumeSessionId: resumeId,
+        oauthProtected: wsCfg.oauthProtected,
+      });
+      if (out.sessionId) saveWorkspaceConfig(cwd, { lastClaudeSessionId: out.sessionId }, DATA_DIR);
+    } else {
+      const resumeId = args.fresh ? '' : args.sessionId || '';
+      out = await runCodexExec({
+        cwd,
+        prompt: args.task,
+        sandbox: args.sandbox || 'workspace-write',
+        approveForMe: args.sandbox !== 'read-only',
+        model: args.model || '',
+        effort: args.effort || '',
+        resumeSessionId: resumeId,
+        resumeLast: Boolean(!args.fresh && args.resume && !resumeId),
+        worktree: Boolean(args.worktree),
+        oauthProtected: wsCfg.oauthProtected,
+        role: args.sandbox === 'read-only' ? 'reviewer' : 'writer',
+      });
+      if (out.sessionId) saveWorkspaceConfig(cwd, { lastCodexSessionId: out.sessionId }, DATA_DIR);
+    }
+    const resumeHint = out.sessionId
+      ? `\n\n---\nResume directly: \`${agent === 'codex' ? `codex resume ${out.sessionId}` : `claude --resume ${out.sessionId}`}\``
+      : '';
+    return textResult(`${out.output || out.stderr || '(no output)'}${resumeHint}`, out, !out.ok);
+  }
+
+  // --- Live Pane Controls ---
+  if (name === 'ac_pane_spawn') {
+    const res = await callDaemon({
+      pluginRoot: PLUGIN_ROOT,
+      dataDir: DATA_DIR,
+      method: 'POST',
+      pathname: '/api/panes/spawn',
+      body: { ...args, cwd },
+    });
+    return textResult(
+      `Spawned live pane \`${res.data?.pane?.paneId}\` (${res.data?.pane?.agent}, ${res.data?.pane?.sandbox}).${res.data?.pane?.writeConflictWarning ? `\nWarning: ${res.data.pane.writeConflictWarning}` : ''}`,
+      res.data,
+      res.status >= 400,
+    );
+  }
+
+  if (name === 'ac_pane_send') {
+    const res = await callDaemon({
+      pluginRoot: PLUGIN_ROOT,
+      dataDir: DATA_DIR,
+      method: 'POST',
+      pathname: `/api/panes/${encodeURIComponent(args.paneId)}/inject`,
+      body: { prompt: args.prompt, stageOnly: Boolean(args.stageOnly), force: Boolean(args.force) },
+    });
+    return textResult(
+      res.data?.queued
+        ? `Queued prompt for \`${args.paneId}\` (${res.data.reason}).`
+        : `Injected prompt into live pane \`${args.paneId}\`${res.data?.handoffFile ? ` via ${res.data.handoffFile}` : ''}.`,
+      res.data,
+      res.status >= 400,
+    );
+  }
+
+  if (name === 'ac_pane_read') {
+    const maxLines = Number(args.maxLines) || 80;
+    const res = await callDaemon({
+      pluginRoot: PLUGIN_ROOT,
+      dataDir: DATA_DIR,
+      method: 'GET',
+      pathname: `/api/panes/${encodeURIComponent(args.paneId)}/screen?maxLines=${maxLines}`,
+    });
+    const outText = [
+      `Pane \`${args.paneId}\` (${res.data?.agent || ''}) — status: **${res.data?.status || 'unknown'}**`,
+      res.data?.lastAssistantMessage ? `\n### Latest Assistant Message (JSONL)\n${res.data.lastAssistantMessage}` : '',
+      `\n### Clean VT Screen\n\`\`\`\n${res.data?.screenText || ''}\n\`\`\``,
+    ]
+      .filter(Boolean)
+      .join('\n');
+    return textResult(outText, res.data, res.status >= 400);
+  }
+
+  if (name === 'ac_pane_close') {
+    const res = await callDaemon({
+      pluginRoot: PLUGIN_ROOT,
+      dataDir: DATA_DIR,
+      method: 'POST',
+      pathname: `/api/panes/${encodeURIComponent(args.paneId)}/close`,
+      body: { keepHidden: Boolean(args.keepHidden) },
+    });
+    return textResult(args.keepHidden ? `Hidden pane \`${args.paneId}\` (PTY kept alive).` : `Closed pane \`${args.paneId}\`.`, res.data, res.status >= 400);
+  }
+
+  if (name === 'ac_wait_event') {
+    const timeoutMs = Number(args.timeoutMs) || 120_000;
+    const res = await callDaemon({
+      pluginRoot: PLUGIN_ROOT,
+      dataDir: DATA_DIR,
+      method: 'POST',
+      pathname: '/api/wait',
+      body: {
+        paneIds: args.paneIds || [],
+        timeoutMs,
+        stallThresholdMs: Number(args.stallThresholdMs) || 25_000,
+      },
+      timeoutMs: timeoutMs + 10_000,
+    });
+    return textResult(
+      `Wait woke on **${res.data?.reason}**${res.data?.paneId ? ` (pane \`${res.data.paneId}\`)` : ''}.`,
+      res.data,
+      res.status >= 400,
+    );
+  }
+
+  // --- Worktrees ---
+  if (name === 'ac_worktree_manage') {
+    if (args.action === 'list') {
+      const worktrees = isGitRepo(cwd) ? listWorktrees(cwd) : [];
+      return textResult(`Found ${worktrees.length} worktree(s).`, { ok: true, worktrees });
+    }
+    if (args.action === 'create') {
+      const created = createIsolatedWorktree(cwd, {
+        agent: args.agent || 'worker',
+        slug: args.slug || '',
+        carryDirty: args.carryDirty !== false,
+      });
+      return textResult(
+        `Created isolated worktree \`${created.worktreePath}\` on branch \`${created.branch}\` (carried ${created.carriedFiles.length} dirty file(s)).\nNote: ${created.warning}`,
+        { ok: true, ...created },
+      );
+    }
+    if (args.action === 'apply') {
+      const applied = applyWorktreeToMain(cwd, args.worktreePath);
+      return textResult(`Applied changes from \`${applied.worktreePath}\` onto main workspace.`, { ok: true, ...applied });
+    }
+    if (args.action === 'prune') {
+      const pruned = pruneWorktree(cwd, args.worktreePath, {
+        deleteBranch: args.deleteBranch !== false,
+        force: Boolean(args.force),
+      });
+      return textResult(`Removed worktree \`${pruned.removed}\`.`, { ok: true, ...pruned });
+    }
+  }
+
+  // --- Background Jobs ---
+  if (name === 'ac_job_status') {
+    const jobs = listJobs(cwd, { limit: 20 }, DATA_DIR);
+    const tasks = listOrchestrationTasks(cwd, { limit: 8 });
+    const filtered = args.jobId ? jobs.filter((j) => j.jobId === args.jobId) : jobs;
+    const summary =
+      filtered.length === 0
+        ? 'No matching AC background jobs.'
+        : filtered.map((j) => `- \`${j.jobId}\` [${j.status}] (${j.agent}/${j.kind}): ${j.summary}`).join('\n');
+    return textResult(summary, { ok: true, jobs: filtered, tasks });
+  }
+
+  if (name === 'ac_job_result') {
+    const data = readJobResult(cwd, args.jobId || '', DATA_DIR);
+    if (!data) return textResult('No matching AC job found.', { ok: false }, true);
+    const md = data.result?.markdown || data.result?.output || data.logTail || JSON.stringify(data.result || data.job, null, 2);
+    return textResult(md, { ok: true, ...data });
+  }
+
+  if (name === 'ac_job_cancel') {
+    const out = cancelJob(cwd, args.jobId || '', DATA_DIR);
+    return textResult(out.ok ? `Cancelled job \`${out.job?.jobId}\`.` : out.error, out, !out.ok);
+  }
+
+  // --- App-Only Hidden PTY Tools ---
+  if (name === 'ac_pty_bootstrap') {
+    const res = await callDaemon({
+      pluginRoot: PLUGIN_ROOT,
+      dataDir: DATA_DIR,
+      method: 'GET',
+      pathname: `/api/bootstrap?cwd=${encodeURIComponent(cwd)}`,
+    });
+    return textResult('bootstrapped', res.data, res.status >= 400);
+  }
+
+  if (name === 'ac_pty_poll') {
+    const maxWaitMs = Math.min(5000, Math.max(0, Number(args.maxWaitMs ?? 2500)));
+    const res = await callDaemon({
+      pluginRoot: PLUGIN_ROOT,
+      dataDir: DATA_DIR,
+      method: 'POST',
+      pathname: '/api/stream/poll',
+      body: { sinceSeq: Number(args.sinceSeq) || 0, paneIds: args.paneIds || null, maxWaitMs },
+      timeoutMs: maxWaitMs + 5000,
+    });
+    return textResult('polled', res.data, res.status >= 400);
+  }
+
+  if (name === 'ac_pty_write') {
+    const res = await callDaemon({
+      pluginRoot: PLUGIN_ROOT,
+      dataDir: DATA_DIR,
+      method: 'POST',
+      pathname: `/api/panes/${encodeURIComponent(args.paneId)}/input`,
+      body: { dataB64: args.dataB64, isHuman: args.isHuman !== false },
+    });
+    return textResult('written', res.data, res.status >= 400);
+  }
+
+  if (name === 'ac_pty_resize') {
+    const res = await callDaemon({
+      pluginRoot: PLUGIN_ROOT,
+      dataDir: DATA_DIR,
+      method: 'POST',
+      pathname: `/api/panes/${encodeURIComponent(args.paneId)}/resize`,
+      body: { cols: args.cols, rows: args.rows },
+    });
+    return textResult('resized', res.data, res.status >= 400);
+  }
+
+  if (name === 'ac_pty_control') {
+    if (args.action === 'takeover') {
+      const res = await callDaemon({
+        pluginRoot: PLUGIN_ROOT,
+        dataDir: DATA_DIR,
+        method: 'POST',
+        pathname: `/api/panes/${encodeURIComponent(args.paneId)}/takeover`,
+        body: { enabled: Boolean(args.enabled) },
+      });
+      return textResult('ok', res.data, res.status >= 400);
+    }
+    if (args.action === 'update_config') {
+      const res = await callDaemon({
+        pluginRoot: PLUGIN_ROOT,
+        dataDir: DATA_DIR,
+        method: 'POST',
+        pathname: '/api/setup',
+        body: args,
+      });
+      return textResult('ok', res.data, res.status >= 400);
+    }
+    if (args.action === 'upload_image') {
+      const res = await callDaemon({
+        pluginRoot: PLUGIN_ROOT,
+        dataDir: DATA_DIR,
+        method: 'POST',
+        pathname: '/api/upload-image',
+        body: { cwd, ext: args.ext, dataB64: args.dataB64 },
+      });
+      return textResult('ok', res.data, res.status >= 400);
+    }
+    if (args.action === 'save_handoff') {
+      const res = await callDaemon({
+        pluginRoot: PLUGIN_ROOT,
+        dataDir: DATA_DIR,
+        method: 'POST',
+        pathname: '/api/handoff',
+        body: { cwd, prefix: args.prefix || 'quote', content: args.content || '' },
+      });
+      return textResult('ok', res.data, res.status >= 400);
+    }
+  }
+
+  return textResult(`Unknown tool: ${name}`, { ok: false }, true);
+}
+
+// --- JSON-RPC 2.0 Stdio Loop ---
+function sendResponse(id, result) {
+  process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, result })}\n`);
+}
+
+function sendError(id, code, message, data = undefined) {
+  process.stdout.write(
+    `${JSON.stringify({ jsonrpc: '2.0', id, error: { code, message, ...(data !== undefined ? { data } : {}) } })}\n`,
+  );
+}
+
+async function handleRpc(msg) {
+  if (!msg || typeof msg !== 'object') return;
+  const { id, method, params } = msg;
+
+  // Notifications have no id
+  if (id === undefined || id === null) return;
+
+  try {
+    if (method === 'initialize') {
+      sendResponse(id, {
+        protocolVersion: params?.protocolVersion || '2025-03-26',
+        capabilities: {
+          tools: { listChanged: false },
+          resources: { listChanged: false },
+        },
+        serverInfo: {
+          name: 'ac-hub',
+          version: '0.1.0',
+        },
+      });
+      return;
+    }
+
+    if (method === 'ping') {
+      sendResponse(id, {});
+      return;
+    }
+
+    if (method === 'tools/list') {
+      sendResponse(id, { tools: TOOLS });
+      return;
+    }
+
+    if (method === 'tools/call') {
+      const toolName = params?.name;
+      const toolArgs = params?.arguments || {};
+      const result = await executeTool(toolName, toolArgs);
+      sendResponse(id, result);
+      return;
+    }
+
+    if (method === 'resources/list') {
+      const meta = await getResourceMetadata();
+      sendResponse(id, {
+        resources: [
+          {
+            uri: APP_URI,
+            name: 'AC Workbench',
+            description: 'Dual-entrypoint BSP terminal workbench for live Codex TUI and Claude Code TUI.',
+            mimeType: 'text/html;profile=mcp-app',
+            _meta: meta,
+          },
+        ],
+      });
+      return;
+    }
+
+    if (method === 'resources/read') {
+      const uri = params?.uri;
+      if (uri !== APP_URI) {
+        sendError(id, -32602, `Unknown resource URI: ${uri}`);
+        return;
+      }
+      const htmlPath = process.env.AC_APP_HTML || path.join(PLUGIN_ROOT, 'runtime', 'ui', 'global-app.html');
+      const html = fs.readFileSync(htmlPath, 'utf8');
+      const meta = await getResourceMetadata();
+      sendResponse(id, {
+        contents: [
+          {
+            uri: APP_URI,
+            mimeType: 'text/html;profile=mcp-app',
+            text: html,
+            _meta: meta,
+          },
+        ],
+      });
+      return;
+    }
+
+    sendError(id, -32601, `Method not found: ${method}`);
+  } catch (err) {
+    sendError(id, -32603, err?.message || String(err));
+  }
+}
+
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', (line) => {
+  const trimmed = line.trim();
+  if (!trimmed) return;
+  let msg;
+  try {
+    msg = JSON.parse(trimmed);
+  } catch {
+    return;
+  }
+  handleRpc(msg);
+});

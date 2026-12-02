@@ -1,0 +1,29 @@
+{
+  "name": "ac-antigravity-codex-claude",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "AC — Antigravity + Codex TUI + Claude Code TUI unified BSP workbench and high-autonomy dynamic multi-agent orchestration plugin.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "validate": "agy plugin validate --strict ./plugins/ac",
+    "install-local": "bash scripts/install.sh",
+    "uninstall-local": "bash scripts/uninstall.sh"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/ext-apps": "latest",
+    "@xterm/addon-fit": "latest",
+    "@xterm/addon-search": "latest",
+    "@xterm/addon-serialize": "latest",
+    "@xterm/addon-unicode11": "latest",
+    "@xterm/addon-web-links": "latest",
+    "@xterm/headless": "latest",
+    "@xterm/xterm": "latest",
+    "esbuild": "latest"
+  }
+}

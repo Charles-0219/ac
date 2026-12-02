@@ -1,0 +1,18 @@
+{
+  "name": "ac",
+  "displayName": "AC",
+  "version": "0.1.0",
+  "author": {
+    "name": "Charles-0219",
+    "url": "https://github.com/Charles-0219"
+  },
+  "homepage": "https://github.com/Charles-0219/ac",
+  "repository": "https://github.com/Charles-0219/ac",
+  "description": "AC unifies Antigravity, live Codex TUI, and live Claude Code TUI in a dual-entrypoint BSP terminal workbench with dynamic multi-agent orchestration, isolated Git worktrees, and read-only adversarial reviews.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open the AC BSP workbench and launch Claude Code + Codex side by side",
+    "Run an AC dynamic Plan → Impl → Adversarial Review pipeline on this task",
+    "Run a read-only Codex adversarial review on my uncommitted changes"
+  ]
+}

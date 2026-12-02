@@ -1,0 +1,7 @@
+node_modules/
+.ac/
+.worktrees/
+*.log
+.DS_Store
+tmp/
+dist/
