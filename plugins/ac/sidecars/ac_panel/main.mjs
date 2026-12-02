@@ -5444,6 +5444,8 @@ var require_addon_serialize = __commonJS({
 import crypto5 from "node:crypto";
 import fs6 from "node:fs";
 import http from "node:http";
+import net from "node:net";
+import os4 from "node:os";
 import path7 from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -5556,7 +5558,6 @@ function buildAgentSpawnEnv({
   taskId = "",
   hookDepth = 1,
   daemonPort = 0,
-  daemonToken = "",
   extraEnv = {}
 } = {}) {
   const env = {
@@ -5570,8 +5571,7 @@ function buildAgentSpawnEnv({
     AC_HOOK_DEPTH: String(hookDepth),
     ...paneId ? { AC_PANE_ID: paneId } : {},
     ...taskId ? { AC_TASK_ID: taskId } : {},
-    ...daemonPort ? { AC_DAEMON_PORT: String(daemonPort) } : {},
-    ...daemonToken ? { AC_DAEMON_TOKEN: daemonToken } : {}
+    ...daemonPort ? { AC_DAEMON_PORT: String(daemonPort) } : {}
   };
   if (agent === "claude") {
     env.CLAUDE_CODE_NO_FLICKER = "1";
@@ -5580,7 +5580,16 @@ function buildAgentSpawnEnv({
   for (const [k, v] of Object.entries(extraEnv || {})) {
     if (v !== void 0 && v !== null) env[k] = String(v);
   }
-  const unsetEnv = [];
+  const unsetEnv = [
+    "AC_DAEMON_TOKEN",
+    "ANTIGRAVITY_SIDECAR_UI_TOKEN",
+    "SIDECAR_TOKEN",
+    "ANTIGRAVITY_CSRF_TOKEN",
+    "AC_DATA_DIR",
+    "PLUGIN_DATA",
+    "ANTIGRAVITY_EXECUTABLE_DATA_DIR"
+  ];
+  for (const k of unsetEnv) delete env[k];
   if (oauthProtected) {
     unsetEnv.push("ANTHROPIC_API_KEY", "OPENAI_API_KEY");
     delete env.ANTHROPIC_API_KEY;
@@ -5588,14 +5597,14 @@ function buildAgentSpawnEnv({
   }
   return { env, unsetEnv };
 }
-function buildClaudeInlineHookSettings({ daemonPort, daemonToken, paneId, workspaceCwd }) {
-  if (!daemonPort || !daemonToken) return null;
+function buildClaudeInlineHookSettings({ daemonPort, hookToken, paneId, workspaceCwd }) {
+  if (!daemonPort || !hookToken) return null;
   const baseUrl = `http://127.0.0.1:${daemonPort}/api/hooks/claude?paneId=${encodeURIComponent(paneId)}&cwd=${encodeURIComponent(workspaceCwd || "")}`;
   const makeHttpHook = (eventName) => ({
     type: "http",
     url: `${baseUrl}&event=${encodeURIComponent(eventName)}`,
     headers: {
-      Authorization: `Bearer ${daemonToken}`
+      Authorization: `Bearer ${hookToken}`
     },
     timeout: 5
   });
@@ -5671,15 +5680,47 @@ function collectReviewContext(cwd, { scope = "uncommitted", base = "", commit = 
   let changedFiles = [];
   if (scope === "commit" && commit) {
     targetLabel = `commit ${commit}`;
-    stat = runGit(repoRoot, ["show", "--stat", "--format=fuller", commit], { allowFail: true });
-    diff = runGit(repoRoot, ["show", "--format=", commit], { allowFail: true });
-    changedFiles = runGit(repoRoot, ["diff-tree", "--no-commit-id", "--name-only", "-r", commit], { allowFail: true }).split(/\r?\n/).filter(Boolean);
+    stat = runGit(repoRoot, ["show", "--stat", "--format=fuller", commit], { maxBuffer: 32 * 1024 * 1024 });
+    diff = runGit(repoRoot, ["show", "--format=", commit], { maxBuffer: 32 * 1024 * 1024 });
+    changedFiles = runGit(repoRoot, ["diff-tree", "--no-commit-id", "--name-only", "-r", "-z", commit]).split("\0").filter(Boolean);
+  } else if (scope === "since-base" && base) {
+    targetLabel = `cumulative changes since ${base.slice(0, 10)} on ${branch}`;
+    stat = runGit(repoRoot, ["diff", "--stat", base], { maxBuffer: 32 * 1024 * 1024 });
+    const trackedChanged = runGit(repoRoot, ["diff", "--name-only", "-z", base], { maxBuffer: 32 * 1024 * 1024 }).split("\0").filter(Boolean);
+    const untracked = runGit(repoRoot, ["ls-files", "--others", "--exclude-standard", "-z"], { maxBuffer: 32 * 1024 * 1024 }).split("\0").filter(Boolean);
+    changedFiles = [.../* @__PURE__ */ new Set([...trackedChanged, ...untracked])];
+    diff = runGit(repoRoot, ["diff", base], { maxBuffer: 32 * 1024 * 1024 });
+    let untrackedBlocks = "";
+    for (const rel of untracked.slice(0, 20)) {
+      const full = path2.join(repoRoot, rel);
+      try {
+        const st = fs2.statSync(full);
+        if (st.size > 32 * 1024) {
+          untrackedBlocks += `
+--- /dev/null
++++ b/${rel} (untracked, ${st.size} bytes, omitted)
+`;
+          continue;
+        }
+        const body = fs2.readFileSync(full, "utf8");
+        const prefixed = body.split(/\r?\n/).map((l) => `+${l}`).join("\n");
+        untrackedBlocks += `
+diff --git a/${rel} b/${rel}
+new file mode 100644
+--- /dev/null
++++ b/${rel}
+${prefixed}
+`;
+      } catch {
+      }
+    }
+    diff = `${diff}${untrackedBlocks}`;
   } else if (scope === "base" || base) {
     const baseRef = base || detectDefaultBaseBranch(repoRoot);
     targetLabel = `branch ${branch} vs ${baseRef}`;
-    stat = runGit(repoRoot, ["diff", "--stat", `${baseRef}...HEAD`], { allowFail: true });
-    diff = runGit(repoRoot, ["diff", `${baseRef}...HEAD`], { allowFail: true });
-    changedFiles = runGit(repoRoot, ["diff", "--name-only", `${baseRef}...HEAD`], { allowFail: true }).split(/\r?\n/).filter(Boolean);
+    stat = runGit(repoRoot, ["diff", "--stat", `${baseRef}...HEAD`], { maxBuffer: 32 * 1024 * 1024 });
+    diff = runGit(repoRoot, ["diff", `${baseRef}...HEAD`], { maxBuffer: 32 * 1024 * 1024 });
+    changedFiles = runGit(repoRoot, ["diff", "--name-only", "-z", `${baseRef}...HEAD`], { maxBuffer: 32 * 1024 * 1024 }).split("\0").filter(Boolean);
   } else {
     targetLabel = `uncommitted changes on ${branch}`;
     const hasHead = Boolean(getHeadSha(repoRoot));
@@ -5821,43 +5862,227 @@ function createIsolatedWorktree(cwd, { agent = "worker", slug = "", baseRef = "H
     warning: "Do NOT use `git stash` inside worktrees (stash is shared across all worktrees); use temporary WIP commits instead."
   };
 }
-function applyWorktreeToMain(cwd, worktreePath) {
+function hashFileContents(filePath) {
+  const h = crypto.createHash("sha256");
+  h.update(fs2.readFileSync(filePath));
+  return h.digest("hex");
+}
+function lstatOrNull(p) {
+  try {
+    return fs2.lstatSync(p);
+  } catch {
+    return null;
+  }
+}
+function assertSafeDestinationPath(repoRoot, relPath) {
+  const resolvedRoot = fs2.realpathSync(repoRoot);
+  const absDst = path2.resolve(resolvedRoot, relPath);
+  if (!absDst.startsWith(resolvedRoot + path2.sep)) {
+    throw new Error(`Refusing destination path outside repository root: ${relPath}`);
+  }
+  const segments = relPath.split(/[\\/]/).filter(Boolean);
+  let cur = resolvedRoot;
+  for (const seg of segments) {
+    cur = path2.join(cur, seg);
+    const lst = lstatOrNull(cur);
+    if (lst && lst.isSymbolicLink()) {
+      throw new Error(`Refusing destination containing symlink component: ${relPath}`);
+    }
+  }
+  return absDst;
+}
+function inspectRawGitChanges(wtAbs, baseSha) {
+  const raw = runGit(wtAbs, ["diff", "--raw", "-z", baseSha], { maxBuffer: 32 * 1024 * 1024 });
+  if (!raw) return { paths: [], symlinkPaths: [] };
+  const tokens = raw.split("\0");
+  const paths = /* @__PURE__ */ new Set();
+  const symlinkPaths = [];
+  let i = 0;
+  while (i < tokens.length) {
+    const meta = tokens[i];
+    if (!meta || !meta.startsWith(":")) {
+      i += 1;
+      continue;
+    }
+    const parts = meta.slice(1).split(/\s+/);
+    const srcMode = parts[0] || "";
+    const dstMode = parts[1] || "";
+    const status = parts[4] || "";
+    const isRenameOrCopy = status.startsWith("R") || status.startsWith("C");
+    const p1 = tokens[i + 1] || "";
+    const p2 = isRenameOrCopy ? tokens[i + 2] || "" : "";
+    i += isRenameOrCopy ? 3 : 2;
+    if (p1) paths.add(p1);
+    if (p2) paths.add(p2);
+    if (srcMode === "120000" || dstMode === "120000") {
+      symlinkPaths.push(p2 || p1);
+    }
+  }
+  return { paths: Array.from(paths), symlinkPaths };
+}
+function applyWorktreeToMain(cwd, worktreePath, { overwriteUntracked = false } = {}) {
   const repoRoot = getRepoRoot(cwd);
   const wtAbs = path2.resolve(worktreePath);
   if (!fs2.existsSync(wtAbs)) {
     throw new Error(`Worktree path does not exist: ${wtAbs}`);
   }
-  const mainHead = runGit(repoRoot, ["rev-parse", "HEAD"]).trim();
-  const patch = runGit(wtAbs, ["diff", mainHead], { allowFail: true });
-  const untracked = runGit(wtAbs, ["ls-files", "--others", "--exclude-standard"], { allowFail: true }).split(/\r?\n/).filter((f) => f && !f.startsWith(".ac/") && !f.startsWith(".worktrees/"));
-  let appliedPatch = false;
-  if (patch.trim()) {
-    const tmpPatch = path2.join(repoRoot, ".ac", `apply-${Date.now()}.patch`);
-    fs2.mkdirSync(path2.dirname(tmpPatch), { recursive: true });
-    fs2.writeFileSync(tmpPatch, patch, "utf8");
+  const acDir = path2.join(repoRoot, ".ac");
+  fs2.mkdirSync(acDir, { recursive: true });
+  const applyLockPath = path2.join(acDir, "apply.lock");
+  let lockFd = null;
+  try {
+    lockFd = fs2.openSync(applyLockPath, "wx", 384);
+    fs2.writeFileSync(lockFd, `${process.pid}
+`, "utf8");
+  } catch (err) {
+    throw new Error(`Another worktree apply is currently in progress for ${repoRoot}: ${err?.message || err}`);
+  }
+  const rollbackDir = path2.join(acDir, `rollback-${Date.now()}-${crypto.randomBytes(2).toString("hex")}`);
+  const tmpPatch = path2.join(acDir, `apply-${Date.now()}-${crypto.randomBytes(2).toString("hex")}.patch`);
+  let keepRollbackArtifacts = false;
+  try {
+    const mainHead = runGit(repoRoot, ["rev-parse", "HEAD"]).trim();
+    const { paths: patchPaths, symlinkPaths } = inspectRawGitChanges(wtAbs, mainHead);
+    if (symlinkPaths.length > 0) {
+      throw new Error(`Refusing tracked symlink modifications from worktree: ${symlinkPaths.join(", ")}`);
+    }
+    const patch = runGit(wtAbs, ["diff", "--binary", mainHead], { maxBuffer: 32 * 1024 * 1024 });
+    const untracked = runGit(wtAbs, ["ls-files", "--others", "--exclude-standard", "-z"], { maxBuffer: 32 * 1024 * 1024 }).split("\0").filter((f) => f && !f.startsWith(".ac/") && !f.startsWith(".worktrees/"));
+    for (const p of patchPaths) assertSafeDestinationPath(repoRoot, p);
+    const conflicts = [];
+    const untrackedItems = [];
+    for (const rel of untracked) {
+      const src = path2.join(wtAbs, rel);
+      const srcLstat = lstatOrNull(src);
+      if (!srcLstat) continue;
+      if (srcLstat.isSymbolicLink()) {
+        throw new Error(`Refusing to copy symlink from worktree: ${rel}`);
+      }
+      const dst = assertSafeDestinationPath(repoRoot, rel);
+      const dstLstat = lstatOrNull(dst);
+      if (dstLstat) {
+        const identical = srcLstat.isFile() && dstLstat.isFile() && srcLstat.size === dstLstat.size && hashFileContents(src) === hashFileContents(dst);
+        if (!identical) {
+          if (!overwriteUntracked) conflicts.push(rel);
+          else untrackedItems.push({ rel, src, dst, isFile: srcLstat.isFile() });
+        }
+      } else {
+        untrackedItems.push({ rel, src, dst, isFile: srcLstat.isFile() });
+      }
+    }
+    if (conflicts.length > 0) {
+      throw new Error(
+        `Refusing to overwrite conflicting untracked file(s) in main workspace: ${conflicts.join(", ")}. Resolve conflicts or pass overwriteUntracked: true.`
+      );
+    }
+    const hasPatch = Boolean(patch.trim());
+    if (hasPatch) {
+      fs2.writeFileSync(tmpPatch, patch, "utf8");
+      runGit(repoRoot, ["apply", "--check", tmpPatch]);
+    }
+    fs2.mkdirSync(rollbackDir, { recursive: true });
+    const trackedBackups = [];
+    for (const rel of patchPaths) {
+      const abs = path2.join(repoRoot, rel);
+      if (lstatOrNull(abs)) {
+        const bak = path2.join(rollbackDir, "tracked", rel);
+        fs2.mkdirSync(path2.dirname(bak), { recursive: true });
+        fs2.cpSync(abs, bak, { recursive: true });
+        trackedBackups.push({ rel, abs, bak, existed: true });
+      } else {
+        trackedBackups.push({ rel, abs, bak: null, existed: false });
+      }
+    }
+    let appliedPatch = false;
+    const createdByUs = [];
+    const overwrittenBackups = [];
+    const copiedUntracked = [];
     try {
-      runGit(repoRoot, ["apply", "--3way", tmpPatch]);
-      appliedPatch = true;
-    } finally {
-      fs2.rmSync(tmpPatch, { force: true });
+      if (hasPatch) {
+        runGit(repoRoot, ["apply", tmpPatch]);
+        appliedPatch = true;
+      }
+      for (const item of untrackedItems) {
+        const dst = assertSafeDestinationPath(repoRoot, item.rel);
+        fs2.mkdirSync(path2.dirname(dst), { recursive: true });
+        if (!overwriteUntracked && item.isFile) {
+          fs2.copyFileSync(item.src, dst, fs2.constants.COPYFILE_EXCL);
+          createdByUs.push(dst);
+          copiedUntracked.push(item.rel);
+        } else {
+          const existedNow = Boolean(lstatOrNull(dst));
+          if (existedNow && !overwriteUntracked) {
+            throw new Error(`Destination appeared during apply (refusing overwrite): ${item.rel}`);
+          }
+          if (existedNow) {
+            const bak = path2.join(rollbackDir, "untracked", item.rel);
+            fs2.mkdirSync(path2.dirname(bak), { recursive: true });
+            fs2.cpSync(dst, bak, { recursive: true });
+            overwrittenBackups.push({ dst, bak });
+          } else {
+            createdByUs.push(dst);
+          }
+          fs2.cpSync(item.src, dst, { recursive: true });
+          copiedUntracked.push(item.rel);
+        }
+      }
+    } catch (applyErr) {
+      const rollbackErrors = [];
+      for (const created of createdByUs.reverse()) {
+        try {
+          fs2.rmSync(created, { recursive: true, force: true });
+        } catch (e) {
+          rollbackErrors.push(`remove ${created}: ${e.message}`);
+        }
+      }
+      for (const b of overwrittenBackups.reverse()) {
+        try {
+          fs2.rmSync(b.dst, { recursive: true, force: true });
+          fs2.cpSync(b.bak, b.dst, { recursive: true });
+        } catch (e) {
+          rollbackErrors.push(`restore ${b.dst}: ${e.message}`);
+        }
+      }
+      if (appliedPatch) {
+        for (const tb of trackedBackups) {
+          try {
+            fs2.rmSync(tb.abs, { recursive: true, force: true });
+            if (tb.existed && tb.bak) {
+              fs2.mkdirSync(path2.dirname(tb.abs), { recursive: true });
+              fs2.cpSync(tb.bak, tb.abs, { recursive: true });
+            }
+          } catch (e) {
+            rollbackErrors.push(`restore tracked ${tb.rel}: ${e.message}`);
+          }
+        }
+      }
+      if (rollbackErrors.length > 0) {
+        keepRollbackArtifacts = true;
+        throw new Error(
+          `Worktree apply failed (${applyErr?.message || applyErr}) AND rollback had errors (${rollbackErrors.join("; ")}). Recovery backups preserved at: ${rollbackDir}`
+        );
+      }
+      throw new Error(`Worktree apply failed and was cleanly rolled back: ${applyErr?.message || String(applyErr)}`);
     }
-  }
-  const copiedUntracked = [];
-  for (const rel of untracked) {
-    const src = path2.join(wtAbs, rel);
-    const dst = path2.join(repoRoot, rel);
-    if (fs2.existsSync(src)) {
-      fs2.mkdirSync(path2.dirname(dst), { recursive: true });
-      fs2.cpSync(src, dst, { recursive: true });
-      copiedUntracked.push(rel);
+    return {
+      repoRoot,
+      worktreePath: wtAbs,
+      appliedPatch,
+      copiedUntracked
+    };
+  } finally {
+    fs2.rmSync(tmpPatch, { force: true });
+    if (!keepRollbackArtifacts) {
+      fs2.rmSync(rollbackDir, { recursive: true, force: true });
     }
+    if (lockFd !== null) {
+      try {
+        fs2.closeSync(lockFd);
+      } catch {
+      }
+    }
+    fs2.rmSync(applyLockPath, { force: true });
   }
-  return {
-    repoRoot,
-    worktreePath: wtAbs,
-    appliedPatch,
-    copiedUntracked
-  };
 }
 function pruneWorktree(cwd, worktreePath, { deleteBranch = true, force = false } = {}) {
   const repoRoot = getRepoRoot(cwd);
@@ -5875,10 +6100,6 @@ function pruneWorktree(cwd, worktreePath, { deleteBranch = true, force = false }
   }
   return { removed: wtAbs, branch: target?.branch || null, branchDeleted };
 }
-
-// src/daemon/lib/orchestrator.mjs
-import fs4 from "node:fs";
-import path4 from "node:path";
 
 // src/daemon/lib/state.mjs
 import crypto2 from "node:crypto";
@@ -5974,6 +6195,8 @@ function writeHandoffFile(cwd, prefix, content) {
 }
 
 // src/daemon/lib/orchestrator.mjs
+import fs4 from "node:fs";
+import path4 from "node:path";
 function listOrchestrationTasks(cwd, { limit = 10 } = {}) {
   const tasksDir = path4.join(path4.resolve(cwd), ".ac", "tasks");
   if (!fs4.existsSync(tasksDir)) return [];
@@ -6184,6 +6407,7 @@ var PtyManager = class extends EventEmitter {
   }) {
     const resolvedCwd = path6.resolve(cwd || process.cwd());
     const sessionId = resumeSessionId || crypto3.randomUUID();
+    const hookToken = crypto3.randomBytes(24).toString("hex");
     let cmd = customCmd;
     let args = [...customArgs || []];
     if (!cmd) {
@@ -6203,7 +6427,7 @@ var PtyManager = class extends EventEmitter {
         if (model) args.push("--model", model);
         const inlineHooks = buildClaudeInlineHookSettings({
           daemonPort: this.daemonPort,
-          daemonToken: this.daemonToken,
+          hookToken,
           paneId,
           workspaceCwd: resolvedCwd
         });
@@ -6236,10 +6460,9 @@ var PtyManager = class extends EventEmitter {
       role,
       oauthProtected,
       paneId,
-      daemonPort: this.daemonPort,
-      daemonToken: this.daemonToken
+      daemonPort: this.daemonPort
     });
-    return { cmd, args, cwd: resolvedCwd, env, unsetEnv, sessionId };
+    return { cmd, args, cwd: resolvedCwd, env, unsetEnv, sessionId, hookToken };
   }
   /**
    * Spawns a new persistent interactive PTY pane (`claude`, `codex`, or `shell`).
@@ -6317,6 +6540,7 @@ var PtyManager = class extends EventEmitter {
       isWorktree: Boolean(options.isWorktree || spec.cwd.includes(`${path6.sep}.worktrees${path6.sep}`)),
       oauthProtected,
       sessionId: spec.sessionId,
+      hookToken: spec.hookToken,
       transcriptPath: "",
       lastAssistantMessage: "",
       status: "starting",
@@ -6336,6 +6560,8 @@ var PtyManager = class extends EventEmitter {
       serializeAddon,
       proc,
       chunks: [],
+      droppedBeforeSeq: 0,
+      appliedSeq: this.globalSeq,
       pendingQueue: [],
       outLineBuf: "",
       lastNotifyTitle: "",
@@ -6426,7 +6652,10 @@ var PtyManager = class extends EventEmitter {
         pane.sendControl({ t: "i", d: Buffer.from("\x1B[?62;22c", "ascii").toString("base64") });
       }
       this._sniffTerminalSignals(pane, rawBuf.toString("utf8"));
-      pane.term.write(rawBuf);
+      const seq = this._pushOutputChunk(pane, msg.d, rawBuf);
+      pane.term.write(rawBuf, () => {
+        if (seq > pane.appliedSeq) pane.appliedSeq = seq;
+      });
       if (pane.status === "starting" || pane.status === "idle" || pane.status === "done") {
         pane.status = "working";
       }
@@ -6439,7 +6668,6 @@ var PtyManager = class extends EventEmitter {
         }
       }, 2600);
       if (pane.idleTimer?.unref) pane.idleTimer.unref();
-      this._pushOutputChunk(pane, msg.d, rawBuf);
     }
   }
   _sniffTerminalSignals(pane, utf8Chunk) {
@@ -6460,10 +6688,23 @@ var PtyManager = class extends EventEmitter {
     const seq = this._nextSeq();
     pane.chunks.push({ seq, dataB64, ts: Date.now(), bytes: rawBuf.length });
     if (pane.chunks.length > MAX_CHUNK_HISTORY) {
-      pane.chunks.splice(0, pane.chunks.length - MAX_CHUNK_HISTORY);
+      const removed = pane.chunks.splice(0, pane.chunks.length - MAX_CHUNK_HISTORY);
+      const lastDropped = removed[removed.length - 1];
+      if (lastDropped && lastDropped.seq > pane.droppedBeforeSeq) {
+        pane.droppedBeforeSeq = lastDropped.seq;
+      }
     }
     this.emit("pty-data", { paneId: pane.paneId, seq, dataB64 });
     this._notifyPollWaiters();
+    return seq;
+  }
+  verifyPaneHookToken(paneId, token) {
+    const pane = this.panes.get(paneId);
+    if (!pane || !pane.hookToken || !token) return false;
+    const a = Buffer.from(String(pane.hookToken), "utf8");
+    const b = Buffer.from(String(token), "utf8");
+    if (a.length !== b.length) return false;
+    return crypto3.timingSafeEqual(a, b);
   }
   /**
    * Ingests structured non-invasive Hook callbacks from Claude Code or Codex.
@@ -6471,33 +6712,34 @@ var PtyManager = class extends EventEmitter {
   handleHookEvent({ paneId, agent = "claude", eventName, payload = {} }) {
     const pane = this.panes.get(paneId);
     if (!pane) return { ok: false, reason: "pane not found" };
-    if (payload.session_id) pane.sessionId = String(payload.session_id);
-    if (payload.transcript_path) pane.transcriptPath = String(payload.transcript_path);
-    if (payload.last_assistant_message) {
-      pane.lastAssistantMessage = String(payload.last_assistant_message);
+    const safePayload = payload && typeof payload === "object" && !Array.isArray(payload) ? payload : {};
+    if (safePayload.session_id) pane.sessionId = String(safePayload.session_id);
+    if (safePayload.transcript_path) pane.transcriptPath = String(safePayload.transcript_path);
+    if (safePayload.last_assistant_message) {
+      pane.lastAssistantMessage = String(safePayload.last_assistant_message);
     }
-    const ev = String(eventName || payload.hook_event_name || "").trim();
+    const ev = String(eventName || safePayload.hook_event_name || "").trim();
     if (ev === "SessionStart") {
       pane.status = "idle";
       this._recordEvent({ type: "session_start", paneId, agent, sessionId: pane.sessionId });
     } else if (ev === "PermissionRequest") {
       pane.status = "waiting_approval";
-      pane.attentionMessage = payload.tool_name ? `Permission requested for ${payload.tool_name}` : payload.message || "Agent is waiting for user approval";
+      pane.attentionMessage = safePayload.tool_name ? `Permission requested for ${safePayload.tool_name}` : safePayload.message || "Agent is waiting for user approval";
       this._recordEvent({
         type: "waiting_approval",
         paneId,
         agent,
         message: pane.attentionMessage,
-        toolName: payload.tool_name || "",
+        toolName: safePayload.tool_name || "",
         source: "hook"
       });
     } else if (ev === "Notification") {
-      const msg = payload.message || payload.notification_type || "Notification";
+      const msg = safePayload.message || safePayload.notification_type || "Notification";
       pane.attentionMessage = String(msg);
-      if (payload.notification_type === "permission_prompt" || /permission|approv/i.test(msg)) {
+      if (safePayload.notification_type === "permission_prompt" || /permission|approv/i.test(msg)) {
         pane.status = "waiting_approval";
         this._recordEvent({ type: "waiting_approval", paneId, agent, message: pane.attentionMessage, source: "hook" });
-      } else if (payload.notification_type === "idle_prompt") {
+      } else if (safePayload.notification_type === "idle_prompt") {
         pane.status = "idle";
         this._recordEvent({ type: "pane_idle", paneId, agent, source: "hook" });
         this._drainPendingQueue(pane);
@@ -6640,7 +6882,9 @@ var PtyManager = class extends EventEmitter {
     return { ok: true, closed: true };
   }
   /**
-   * Serializes exact VT state + scrollback from @xterm/headless for instant reconnect.
+   * Serializes exact VT state + scrollback from @xterm/headless labeled with
+   * `pane.appliedSeq` (the exact last chunk committed inside `term.write` callback),
+   * so queued writes with `seq > appliedSeq` are never falsely acknowledged or skipped.
    */
   getSerializedSnapshot(paneId) {
     const pane = this.panes.get(paneId);
@@ -6655,7 +6899,7 @@ var PtyManager = class extends EventEmitter {
       paneId,
       cols: pane.cols,
       rows: pane.rows,
-      seq: this.globalSeq,
+      seq: pane.appliedSeq,
       serializedB64: Buffer.from(serialized, "utf8").toString("base64")
     };
   }
@@ -6721,40 +6965,76 @@ var PtyManager = class extends EventEmitter {
     return Array.from(this.panes.keys()).map((id) => this.getPaneSummary(id));
   }
   /**
+   * Computes exact missed chunks or full serialized resync snapshots using per-pane
+   * cursors (`paneCursors[paneId]`, falling back to `sinceSeq`) plus an independent
+   * `eventSeq` cursor, so an idle pane NEVER causes duplicate replay on a busy pane!
+   */
+  getReplaySince(sinceSeq = 0, paneIds = null, { paneCursors = null, eventSeq = null } = {}) {
+    const targetIds = Array.isArray(paneIds) && paneIds.length > 0 ? paneIds : Array.from(this.panes.keys());
+    const chunksByPane = {};
+    const resyncSnapshots = {};
+    const nextPaneCursors = {};
+    const effectiveEventSince = Number.isFinite(Number(eventSeq)) && eventSeq !== null ? Number(eventSeq) : Number(sinceSeq) || 0;
+    let nextEventSeq = effectiveEventSince;
+    let maxSeen = Number(sinceSeq) || 0;
+    let hasData = false;
+    for (const id of targetIds) {
+      const pane = this.panes.get(id);
+      if (!pane) continue;
+      const paneSince = paneCursors && Object.prototype.hasOwnProperty.call(paneCursors, id) && Number.isFinite(Number(paneCursors[id])) ? Number(paneCursors[id]) : Number(sinceSeq) || 0;
+      let paneMax = paneSince;
+      if (paneSince > 0 && pane.droppedBeforeSeq > paneSince) {
+        hasData = true;
+        const snap = this.getSerializedSnapshot(id);
+        if (snap) {
+          resyncSnapshots[id] = snap;
+          if (snap.seq > paneMax) paneMax = snap.seq;
+          const tail = pane.chunks.filter((c) => c.seq > snap.seq);
+          if (tail.length > 0) {
+            const merged = Buffer.concat(tail.map((c) => Buffer.from(c.dataB64, "base64")));
+            chunksByPane[id] = merged.toString("base64");
+            const lastTailSeq = tail[tail.length - 1].seq;
+            if (lastTailSeq > paneMax) paneMax = lastTailSeq;
+          }
+        }
+        nextPaneCursors[id] = paneMax;
+        if (paneMax > maxSeen) maxSeen = paneMax;
+        continue;
+      }
+      const fresh = pane.chunks.filter((c) => c.seq > paneSince);
+      if (fresh.length > 0) {
+        hasData = true;
+        const merged = Buffer.concat(fresh.map((c) => Buffer.from(c.dataB64, "base64")));
+        chunksByPane[id] = merged.toString("base64");
+        const lastSeq = fresh[fresh.length - 1].seq;
+        if (lastSeq > paneMax) paneMax = lastSeq;
+      }
+      nextPaneCursors[id] = paneMax;
+      if (paneMax > maxSeen) maxSeen = paneMax;
+    }
+    const events = this.eventLog.filter((e) => e.seq > effectiveEventSince);
+    if (events.length > 0) {
+      hasData = true;
+      const lastEvSeq = events[events.length - 1].seq;
+      if (lastEvSeq > nextEventSeq) nextEventSeq = lastEvSeq;
+      if (lastEvSeq > maxSeen) maxSeen = lastEvSeq;
+    }
+    return { hasData, nextSeq: maxSeen, nextPaneCursors, nextEventSeq, chunksByPane, resyncSnapshots, events };
+  }
+  /**
    * Multiplexed long-poll for HTTP Long-Poll (Sidecar plugin://) AND MCP App fallback
    * (stays strictly at 1 in-flight poll across ALL panes!).
    */
-  async pollUpdates({ sinceSeq = 0, paneIds = null, maxWaitMs = 3e3 } = {}) {
-    const collect = () => {
-      const targetIds = Array.isArray(paneIds) && paneIds.length > 0 ? paneIds : Array.from(this.panes.keys());
-      const chunksByPane = {};
-      let maxSeen = sinceSeq;
-      let hasData = false;
-      for (const id of targetIds) {
-        const pane = this.panes.get(id);
-        if (!pane) continue;
-        const fresh = pane.chunks.filter((c) => c.seq > sinceSeq);
-        if (fresh.length > 0) {
-          hasData = true;
-          const merged = Buffer.concat(fresh.map((c) => Buffer.from(c.dataB64, "base64")));
-          chunksByPane[id] = merged.toString("base64");
-          const lastSeq = fresh[fresh.length - 1].seq;
-          if (lastSeq > maxSeen) maxSeen = lastSeq;
-        }
-      }
-      const events = this.eventLog.filter((e) => e.seq > sinceSeq);
-      if (events.length > 0) {
-        hasData = true;
-        const lastEvSeq = events[events.length - 1].seq;
-        if (lastEvSeq > maxSeen) maxSeen = lastEvSeq;
-      }
-      return { hasData, nextSeq: maxSeen, chunksByPane, events };
-    };
+  async pollUpdates({ sinceSeq = 0, paneCursors = null, eventSeq = null, paneIds = null, maxWaitMs = 3e3 } = {}) {
+    const collect = () => this.getReplaySince(sinceSeq, paneIds, { paneCursors, eventSeq });
     const immediate = collect();
     if (immediate.hasData || maxWaitMs <= 0) {
       return {
         seq: immediate.nextSeq,
+        paneCursors: immediate.nextPaneCursors,
+        eventSeq: immediate.nextEventSeq,
         chunksByPane: immediate.chunksByPane,
+        resyncSnapshots: immediate.resyncSnapshots,
         events: immediate.events,
         panes: this.listPanes()
       };
@@ -6770,7 +7050,10 @@ var PtyManager = class extends EventEmitter {
           const res = collect();
           resolve({
             seq: res.nextSeq,
+            paneCursors: res.nextPaneCursors,
+            eventSeq: res.nextEventSeq,
             chunksByPane: res.chunksByPane,
+            resyncSnapshots: res.resyncSnapshots,
             events: res.events,
             panes: this.listPanes()
           });
@@ -7109,12 +7392,75 @@ function contentTypeFor(filePath) {
   if (ext === ".png") return "image/png";
   return "application/octet-stream";
 }
+var DAEMON_PROTOCOL_VERSION = 2;
+function getSocketLockPath(dataDir, kind = "inst") {
+  let normalized = path7.resolve(dataDir);
+  try {
+    normalized = fs6.realpathSync(normalized);
+  } catch {
+  }
+  const hash = crypto5.createHash("sha256").update(normalized).digest("hex").slice(0, 16);
+  const base = fs6.existsSync("/tmp") ? "/tmp" : os4.tmpdir();
+  return path7.join(base, `ac-${kind}-${hash}.sock`);
+}
+function isUnixSocketLive(sockPath) {
+  return new Promise((resolve) => {
+    const c = net.connect(sockPath);
+    const done = (live) => {
+      c.destroy();
+      resolve(live);
+    };
+    c.once("connect", () => done(true));
+    c.once("error", () => done(false));
+  });
+}
+async function acquireKernelInstanceSocket(dataDir) {
+  const sockPath = getSocketLockPath(dataDir, "inst");
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const lockServer = net.createServer((s) => s.end());
+    try {
+      await new Promise((resolve, reject) => {
+        lockServer.once("error", reject);
+        lockServer.listen(sockPath, () => {
+          lockServer.removeListener("error", reject);
+          resolve();
+        });
+      });
+      try {
+        fs6.chmodSync(sockPath, 384);
+      } catch {
+      }
+      return { lockServer, sockPath };
+    } catch (err) {
+      try {
+        lockServer.close();
+      } catch {
+      }
+      if (err?.code !== "EADDRINUSE") throw err;
+      const live = await isUnixSocketLive(sockPath);
+      if (live) return null;
+      try {
+        fs6.unlinkSync(sockPath);
+      } catch {
+      }
+    }
+  }
+  return null;
+}
 async function startAcDaemonServer(options = {}) {
   const dataDir = resolveDataDir(options.dataDir || "");
+  let kernelLock = null;
+  if (!options.skipDiscoveryWrite && !options.allowMultipleInstances) {
+    kernelLock = await acquireKernelInstanceSocket(dataDir);
+    if (!kernelLock) {
+      throw new Error(`Another live AC daemon already owns ${dataDir}; refusing duplicate instance.`);
+    }
+  }
   const pluginRoot = options.pluginRoot || process.env.PLUGIN_ROOT || path7.resolve(__dirname, "../..");
   const publicDir = options.publicDir || path7.join(pluginRoot, "sidecars", "ac_panel", "public");
   const ptyBridgePath = options.ptyBridgePath || path7.join(pluginRoot, "runtime", "pty_bridge.py");
   const daemonToken = options.daemonToken || crypto5.randomBytes(24).toString("hex");
+  const wsStreamToken = crypto5.randomBytes(24).toString("hex");
   const sidecarUiToken = options.sidecarUiToken ?? (process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN || process.env.SIDECAR_TOKEN || "");
   const ptyManager = new PtyManager({
     ptyBridgePath,
@@ -7146,14 +7492,13 @@ async function startAcDaemonServer(options = {}) {
       }
       return { ok: false };
     }
-    if (urlObj.pathname.startsWith("/api/") || urlObj.pathname === "/ws") {
-      return { ok: false };
-    }
-    return { ok: true, kind: "static" };
+    return { ok: false };
   }
   function corsHeaders(req) {
-    const origin = req.headers.origin;
+    const origin = String(req.headers.origin || "");
     if (!origin) return {};
+    const allowed = origin === "null" || origin.startsWith("plugin://") || /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(origin);
+    if (!allowed) return {};
     return {
       "Access-Control-Allow-Origin": origin,
       "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Sidecar-Token",
@@ -7202,6 +7547,29 @@ async function startAcDaemonServer(options = {}) {
       sdkHandler(req, res);
       return;
     }
+    if (req.method === "POST" && (pathname === "/api/hooks/claude" || pathname === "/api/hooks/codex")) {
+      try {
+        const { bearer } = extractRequestTokens(req, urlObj);
+        const paneId = urlObj.searchParams.get("paneId") || "";
+        const hookAuthorized = constantTimeEquals(bearer, daemonToken) || ptyManager.verifyPaneHookToken(paneId, bearer);
+        if (!hookAuthorized) {
+          sendJson(res, 403, { error: "Forbidden: invalid pane hook credential" }, cors);
+          return;
+        }
+        const agent = pathname.endsWith("/codex") ? "codex" : "claude";
+        const eventName = urlObj.searchParams.get("event") || "";
+        const payload = await readJsonBody(req);
+        if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+          sendJson(res, 400, { error: "Hook payload must be a JSON object" }, cors);
+          return;
+        }
+        ptyManager.handleHookEvent({ paneId, agent, eventName, payload });
+        sendJson(res, 200, {}, cors);
+      } catch (err) {
+        sendJson(res, 400, { error: err?.message || "Malformed hook request" }, cors);
+      }
+      return;
+    }
     const auth = verifyAuth(req, urlObj);
     if (!auth.ok) {
       sendJson(res, 403, { error: "Forbidden: missing or invalid AC token" }, cors);
@@ -7217,11 +7585,10 @@ async function startAcDaemonServer(options = {}) {
       }
       let content = fs6.readFileSync(safePath);
       if (rel === "index.html") {
-        const reqToken = urlObj.searchParams.get("token") || sidecarUiToken || "";
+        const reqToken = auth.kind === "sidecar" ? urlObj.searchParams.get("token") || sidecarUiToken || "" : "";
         const bootScript = `<script>window.__AC_BOOT__=${JSON.stringify({
           mode: "sidecar",
           sidecarToken: reqToken,
-          daemonToken: auth.kind === "sidecar" || !sidecarUiToken ? daemonToken : "",
           port: actualPort,
           defaultCwd: activeWorkspaceCwd
         })};</script>`;
@@ -7244,6 +7611,7 @@ async function startAcDaemonServer(options = {}) {
           200,
           {
             ok: true,
+            protocolVersion: DAEMON_PROTOCOL_VERSION,
             pid: process.pid,
             port: actualPort,
             panes: ptyManager.listPanes().length,
@@ -7260,18 +7628,26 @@ async function startAcDaemonServer(options = {}) {
         const wsConfig = loadWorkspaceConfig(cwd, dataDir);
         const panes = ptyManager.listPanes();
         const snapshots = {};
+        const paneCursors = {};
+        const eventSeq = ptyManager.globalSeq;
         for (const p of panes) {
-          snapshots[p.paneId] = ptyManager.getSerializedSnapshot(p.paneId);
+          const snap = ptyManager.getSerializedSnapshot(p.paneId);
+          snapshots[p.paneId] = snap;
+          paneCursors[p.paneId] = snap ? snap.seq : 0;
         }
         sendJson(
           res,
           200,
           {
             ok: true,
+            protocolVersion: DAEMON_PROTOCOL_VERSION,
             cwd,
             port: actualPort,
-            wsUrl: `ws://127.0.0.1:${actualPort}/ws?daemonToken=${encodeURIComponent(daemonToken)}`,
-            seq: ptyManager.globalSeq,
+            // Scoped read-only WS stream token (never leaks master daemonToken to UI!)
+            wsUrl: auth.kind === "daemon" ? `ws://127.0.0.1:${actualPort}/ws?wsToken=${encodeURIComponent(wsStreamToken)}` : "",
+            seq: eventSeq,
+            eventSeq,
+            paneCursors,
             env: envInfo,
             config: wsConfig,
             panes,
@@ -7287,6 +7663,8 @@ async function startAcDaemonServer(options = {}) {
         const body = await readJsonBody(req);
         const result = await ptyManager.pollUpdates({
           sinceSeq: Number(body.sinceSeq) || 0,
+          paneCursors: body.paneCursors && typeof body.paneCursors === "object" ? body.paneCursors : null,
+          eventSeq: body.eventSeq !== void 0 ? Number(body.eventSeq) : null,
           paneIds: Array.isArray(body.paneIds) ? body.paneIds : null,
           maxWaitMs: Math.min(8e3, Math.max(0, Number(body.maxWaitMs ?? 3e3)))
         });
@@ -7378,15 +7756,6 @@ async function startAcDaemonServer(options = {}) {
         sendJson(res, 200, { ok: true, ...result }, cors);
         return;
       }
-      if (req.method === "POST" && (pathname === "/api/hooks/claude" || pathname === "/api/hooks/codex")) {
-        const agent = pathname.endsWith("/codex") ? "codex" : "claude";
-        const paneId = urlObj.searchParams.get("paneId") || "";
-        const eventName = urlObj.searchParams.get("event") || "";
-        const payload = await readJsonBody(req);
-        const result = ptyManager.handleHookEvent({ paneId, agent, eventName, payload });
-        sendJson(res, 200, result.ok ? {} : {}, cors);
-        return;
-      }
       if (req.method === "GET" && pathname === "/api/worktrees") {
         const cwd = urlObj.searchParams.get("cwd") || activeWorkspaceCwd;
         sendJson(
@@ -7415,7 +7784,9 @@ async function startAcDaemonServer(options = {}) {
       }
       if (req.method === "POST" && pathname === "/api/worktrees/apply") {
         const body = await readJsonBody(req);
-        const out = applyWorktreeToMain(body.cwd || activeWorkspaceCwd, body.worktreePath);
+        const out = applyWorktreeToMain(body.cwd || activeWorkspaceCwd, body.worktreePath, {
+          overwriteUntracked: Boolean(body.overwriteUntracked)
+        });
         sendJson(res, 200, { ok: true, ...out }, cors);
         return;
       }
@@ -7517,7 +7888,9 @@ async function startAcDaemonServer(options = {}) {
       socket.destroy();
       return;
     }
-    const auth = verifyAuth(req, urlObj);
+    const wsTokenParam = urlObj.searchParams.get("wsToken") || "";
+    const wsScopedOk = constantTimeEquals(wsTokenParam, wsStreamToken);
+    const auth = wsScopedOk ? { ok: true, kind: "ws-stream" } : verifyAuth(req, urlObj);
     if (!auth.ok) {
       socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
       socket.destroy();
@@ -7525,15 +7898,54 @@ async function startAcDaemonServer(options = {}) {
     }
     const ws = upgradeWebSocket(req, socket, head);
     if (!ws) return;
+    const isReadOnlyStream = auth.kind === "ws-stream";
     wsClients.add(ws);
+    const sinceSeqParam = Number(urlObj.searchParams.get("sinceSeq"));
+    const hasSinceSeq = Number.isFinite(sinceSeqParam) && sinceSeqParam >= 0 && urlObj.searchParams.has("sinceSeq");
+    let parsedPaneCursors = null;
+    if (urlObj.searchParams.has("paneCursors")) {
+      try {
+        const obj = JSON.parse(urlObj.searchParams.get("paneCursors") || "{}");
+        if (obj && typeof obj === "object" && !Array.isArray(obj)) parsedPaneCursors = obj;
+      } catch {
+      }
+    }
+    const eventSeqParam = urlObj.searchParams.has("eventSeq") ? Number(urlObj.searchParams.get("eventSeq")) : null;
     ws.sendJson({
       type: "hello",
-      seq: ptyManager.globalSeq,
+      readOnly: isReadOnlyStream,
       panes: ptyManager.listPanes()
     });
+    if (hasSinceSeq || parsedPaneCursors) {
+      const replay = ptyManager.getReplaySince(hasSinceSeq ? sinceSeqParam : 0, null, {
+        paneCursors: parsedPaneCursors,
+        eventSeq: eventSeqParam
+      });
+      for (const [, snap] of Object.entries(replay.resyncSnapshots || {})) {
+        ws.sendJson({ type: "snapshot", replaying: true, ...snap });
+      }
+      for (const [paneId, dataB64] of Object.entries(replay.chunksByPane || {})) {
+        if (dataB64) {
+          ws.sendJson({ type: "pty_data", replaying: true, paneId, dataB64 });
+        }
+      }
+      for (const ev of replay.events || []) {
+        ws.sendJson({ type: "ac_event", replaying: true, event: ev, panes: ptyManager.listPanes() });
+      }
+      ws.sendJson({
+        type: "replay_complete",
+        seq: replay.nextSeq,
+        paneCursors: replay.nextPaneCursors,
+        eventSeq: replay.nextEventSeq
+      });
+    }
     ws.on("message", (raw) => {
       try {
         const msg = JSON.parse(typeof raw === "string" ? raw : raw.toString("utf8"));
+        if ((msg.type === "input" || msg.type === "resize") && isReadOnlyStream) {
+          ws.sendJson({ type: "error", code: "read_only_stream", message: "Scoped wsToken is read-only; use authenticated MCP write tools." });
+          return;
+        }
         if (msg.type === "input" && msg.paneId) {
           ptyManager.writeRawInput(msg.paneId, msg.dataB64 ?? msg.data ?? "", {
             isHuman: msg.isHuman !== false,
@@ -7557,6 +7969,7 @@ async function startAcDaemonServer(options = {}) {
   if (!options.skipDiscoveryWrite) {
     writeDaemonInfo(
       {
+        protocolVersion: DAEMON_PROTOCOL_VERSION,
         pid: process.pid,
         port: actualPort,
         daemonToken,
@@ -7570,6 +7983,21 @@ async function startAcDaemonServer(options = {}) {
     process.stdout.write(`${JSON.stringify({ web_port: actualPort })}
 `);
   }
+  const releaseInstanceLock = () => {
+    if (kernelLock) {
+      const { lockServer, sockPath } = kernelLock;
+      kernelLock = null;
+      try {
+        lockServer.close();
+      } catch {
+      }
+      try {
+        fs6.unlinkSync(sockPath);
+      } catch {
+      }
+    }
+  };
+  process.once("exit", releaseInstanceLock);
   const close = () => new Promise((resolve) => {
     for (const ws of wsClients) {
       try {
@@ -7579,6 +8007,7 @@ async function startAcDaemonServer(options = {}) {
     }
     wsClients.clear();
     ptyManager.shutdownAll();
+    releaseInstanceLock();
     if (typeof server.closeAllConnections === "function") {
       server.closeAllConnections();
     }

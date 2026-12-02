@@ -27,8 +27,9 @@ export { encodeBase64Utf8, decodeBase64Bytes };
  *   with automatic fallback to multiplexed `app.callServerTool()` (strictly <= 3 concurrent calls < 4 cap).
  */
 export class AcTransport {
-  constructor({ onData, onPanes, onEvent, onStatus }) {
+  constructor({ onData, onSnapshot, onPanes, onEvent, onStatus }) {
     this.onData = onData;
+    this.onSnapshot = onSnapshot;
     this.onPanes = onPanes;
     this.onEvent = onEvent;
     this.onStatus = onStatus;
@@ -40,7 +41,10 @@ export class AcTransport {
     this.ws = null;
     this.wsConnected = false;
     this.wsUrl = '';
+    this.wsReadOnly = true;
     this.seq = 0;
+    this.eventSeq = 0;
+    this.paneCursors = {};
     this.destroyed = false;
     this.pollingActive = false;
 
@@ -60,7 +64,6 @@ export class AcTransport {
   async _sidecarFetchJson(pathname, { method = 'GET', body = null } = {}) {
     const headers = {};
     if (this.boot.sidecarToken) headers['X-Sidecar-Token'] = this.boot.sidecarToken;
-    if (this.boot.daemonToken) headers.Authorization = `Bearer ${this.boot.daemonToken}`;
     if (body !== null) headers['Content-Type'] = 'application/json';
 
     const fetchFn = window.sidecar && typeof window.sidecar.fetch === 'function'
@@ -106,13 +109,15 @@ export class AcTransport {
 
       const data = await this._sidecarFetchJson(`/api/bootstrap?cwd=${encodeURIComponent(cwd)}`);
       this.seq = data.seq || 0;
+      this.eventSeq = data.eventSeq ?? this.seq;
+      this.paneCursors = { ...(data.paneCursors || {}) };
       this.onStatus?.('sidecar-http');
       this._startLongPollLoop('sidecar');
       return { ...data, surface: 'aux_pane', canMessageAgy: Boolean(window.sidecar?.agent?.sendMessage) };
     }
 
     // MCP App mode (Global Full-Page Sidebar OR Aux Pane MCP App)
-    this.mcpApp = new App({ name: 'AC', version: '0.1.0' }, {});
+    this.mcpApp = new App({ name: 'AC', version: '0.2.0' }, {});
     this.mcpApp.onhostcontextchanged = (ctx) => {
       if (ctx?.theme) applyDocumentTheme(ctx.theme);
       if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
@@ -128,6 +133,8 @@ export class AcTransport {
 
     const data = await this._callMcpTool('ac_pty_bootstrap', {});
     this.seq = data.seq || 0;
+    this.eventSeq = data.eventSeq ?? this.seq;
+    this.paneCursors = { ...(data.paneCursors || {}) };
     this.wsUrl = data.wsUrl || '';
 
     const wsOk = await this._tryConnectWebSocket(this.wsUrl);
@@ -148,6 +155,8 @@ export class AcTransport {
 
   _tryConnectWebSocket(url) {
     if (!url || typeof WebSocket !== 'function') return Promise.resolve(false);
+    const sep = url.includes('?') ? '&' : '?';
+    const replayUrl = `${url}${sep}sinceSeq=${encodeURIComponent(String(this.seq || 0))}&eventSeq=${encodeURIComponent(String(this.eventSeq || 0))}&paneCursors=${encodeURIComponent(JSON.stringify(this.paneCursors || {}))}`;
     return new Promise((resolve) => {
       let settled = false;
       const done = (ok) => {
@@ -165,7 +174,7 @@ export class AcTransport {
 
       let ws;
       try {
-        ws = new WebSocket(url);
+        ws = new WebSocket(replayUrl);
       } catch {
         done(false);
         return;
@@ -177,19 +186,62 @@ export class AcTransport {
         done(true);
       };
 
+      let replayBuffer = [];
+      let replayInProgress = true;
+
       ws.onmessage = (ev) => {
         try {
           const msg = JSON.parse(String(ev.data || '{}'));
-          if (msg.type === 'pty_data' && msg.paneId && msg.dataB64) {
+          if (msg.type === 'hello' && Array.isArray(msg.panes)) {
+            this.wsReadOnly = Boolean(msg.readOnly);
+            this.onPanes?.(msg.panes);
+            return;
+          }
+          if (msg.replaying) {
+            // Buffer partial replay frames until `replay_complete` commits the entire batch atomically!
+            replayBuffer.push(msg);
+            return;
+          }
+          if (msg.type === 'replay_complete') {
+            replayInProgress = false;
+            const batch = replayBuffer;
+            replayBuffer = [];
+            for (const item of batch) {
+              if (item.type === 'snapshot' && item.paneId && item.serializedB64) {
+                this.onSnapshot?.(item.paneId, decodeBase64Bytes(item.serializedB64));
+              } else if (item.type === 'pty_data' && item.paneId && item.dataB64) {
+                this.onData?.(item.paneId, decodeBase64Bytes(item.dataB64));
+              } else if (item.type === 'ac_event') {
+                if (Array.isArray(item.panes)) this.onPanes?.(item.panes);
+                if (item.event) this.onEvent?.(item.event);
+              }
+            }
+            if (msg.seq && msg.seq > this.seq) this.seq = msg.seq;
+            if (msg.eventSeq && msg.eventSeq > this.eventSeq) this.eventSeq = msg.eventSeq;
+            if (msg.paneCursors && typeof msg.paneCursors === 'object') {
+              for (const [pid, pseq] of Object.entries(msg.paneCursors)) {
+                if (Number(pseq) > (this.paneCursors[pid] || 0)) this.paneCursors[pid] = Number(pseq);
+              }
+            }
+            return;
+          }
+          if (replayInProgress) {
+            replayBuffer.push(msg);
+            return;
+          }
+          if (msg.type === 'snapshot' && msg.paneId && msg.serializedB64) {
+            if (msg.seq && msg.seq > (this.paneCursors[msg.paneId] || 0)) this.paneCursors[msg.paneId] = msg.seq;
+            if (msg.seq && msg.seq > this.seq) this.seq = msg.seq;
+            this.onSnapshot?.(msg.paneId, decodeBase64Bytes(msg.serializedB64));
+          } else if (msg.type === 'pty_data' && msg.paneId && msg.dataB64) {
+            if (msg.seq && msg.seq > (this.paneCursors[msg.paneId] || 0)) this.paneCursors[msg.paneId] = msg.seq;
             if (msg.seq && msg.seq > this.seq) this.seq = msg.seq;
             this.onData?.(msg.paneId, decodeBase64Bytes(msg.dataB64));
           } else if (msg.type === 'ac_event') {
+            if (msg.event?.seq && msg.event.seq > this.eventSeq) this.eventSeq = msg.event.seq;
             if (msg.event?.seq && msg.event.seq > this.seq) this.seq = msg.event.seq;
             if (Array.isArray(msg.panes)) this.onPanes?.(msg.panes);
             if (msg.event) this.onEvent?.(msg.event);
-          } else if (msg.type === 'hello' && Array.isArray(msg.panes)) {
-            if (msg.seq && msg.seq > this.seq) this.seq = msg.seq;
-            this.onPanes?.(msg.panes);
           }
         } catch {
           // ignore malformed frames
@@ -225,14 +277,29 @@ export class AcTransport {
           kind === 'sidecar'
             ? await this._sidecarFetchJson('/api/stream/poll', {
                 method: 'POST',
-                body: { sinceSeq: this.seq, maxWaitMs: 3500 },
+                body: { sinceSeq: this.seq, eventSeq: this.eventSeq, paneCursors: this.paneCursors, maxWaitMs: 3500 },
               })
             : await this._callMcpTool('ac_pty_poll', {
                 sinceSeq: this.seq,
+                eventSeq: this.eventSeq,
+                paneCursors: this.paneCursors,
                 maxWaitMs: 3000,
               });
 
         if (res?.seq && res.seq > this.seq) this.seq = res.seq;
+        if (res?.eventSeq && res.eventSeq > this.eventSeq) this.eventSeq = res.eventSeq;
+        if (res?.paneCursors && typeof res.paneCursors === 'object') {
+          for (const [pid, pseq] of Object.entries(res.paneCursors)) {
+            if (Number(pseq) > (this.paneCursors[pid] || 0)) this.paneCursors[pid] = Number(pseq);
+          }
+        }
+        if (res?.resyncSnapshots) {
+          for (const [paneId, snap] of Object.entries(res.resyncSnapshots)) {
+            if (snap?.serializedB64) {
+              this.onSnapshot?.(paneId, decodeBase64Bytes(snap.serializedB64));
+            }
+          }
+        }
         if (res?.chunksByPane) {
           for (const [paneId, b64] of Object.entries(res.chunksByPane)) {
             if (b64) this.onData?.(paneId, decodeBase64Bytes(b64));
@@ -251,7 +318,9 @@ export class AcTransport {
 
   sendInput(paneId, text, { isHuman = true } = {}) {
     const dataB64 = encodeBase64Utf8(text);
-    if (this.wsConnected && this.ws && this.ws.readyState === WebSocket.OPEN) {
+    // Only write over WS if connected with a writable (non-read-only) stream;
+    // scoped wsToken is read-only so MCP App writes go through host-authenticated ac_pty_write!
+    if (this.wsConnected && !this.wsReadOnly && this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: 'input', paneId, dataB64, isHuman }));
       return;
     }
@@ -295,7 +364,7 @@ export class AcTransport {
   }
 
   async resize(paneId, cols, rows) {
-    if (this.wsConnected && this.ws && this.ws.readyState === WebSocket.OPEN) {
+    if (this.wsConnected && !this.wsReadOnly && this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: 'resize', paneId, cols, rows }));
       return;
     }

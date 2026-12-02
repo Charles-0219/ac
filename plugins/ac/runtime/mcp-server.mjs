@@ -291,6 +291,7 @@ const TOOLS = [
         slug: { type: 'string' },
         carryDirty: { type: 'boolean' },
         worktreePath: { type: 'string' },
+        overwriteUntracked: { type: 'boolean', description: 'Allow overwriting conflicting untracked files on main when applying a worktree.' },
         deleteBranch: { type: 'boolean' },
         force: { type: 'boolean' },
       },
@@ -346,6 +347,8 @@ const TOOLS = [
       type: 'object',
       properties: {
         sinceSeq: { type: 'integer' },
+        eventSeq: { type: 'integer' },
+        paneCursors: { type: 'object' },
         paneIds: { type: 'array', items: { type: 'string' } },
         maxWaitMs: { type: 'integer' },
       },
@@ -406,7 +409,7 @@ const TOOLS = [
 
 async function getResourceMetadata() {
   let daemon = await probeRunningDaemon(DATA_DIR);
-  if (!daemon) {
+  if (!daemon || daemon.legacy) {
     try {
       daemon = await ensureDaemon({ pluginRoot: PLUGIN_ROOT, dataDir: DATA_DIR });
     } catch {
@@ -487,7 +490,8 @@ async function executeTool(name, args = {}) {
       config = saveWorkspaceConfig(cwd, patch, DATA_DIR);
     }
     const env = detectEnvironment();
-    const daemon = await probeRunningDaemon(DATA_DIR);
+    const probed = await probeRunningDaemon(DATA_DIR);
+    const daemon = probed && !probed.legacy ? probed : null;
     const report = {
       ok: true,
       cwd,
@@ -766,7 +770,9 @@ async function executeTool(name, args = {}) {
       );
     }
     if (args.action === 'apply') {
-      const applied = applyWorktreeToMain(cwd, args.worktreePath);
+      const applied = applyWorktreeToMain(cwd, args.worktreePath, {
+        overwriteUntracked: Boolean(args.overwriteUntracked),
+      });
       return textResult(`Applied changes from \`${applied.worktreePath}\` onto main workspace.`, { ok: true, ...applied });
     }
     if (args.action === 'prune') {
@@ -810,6 +816,14 @@ async function executeTool(name, args = {}) {
       method: 'GET',
       pathname: `/api/bootstrap?cwd=${encodeURIComponent(cwd)}`,
     });
+    // Defense-in-depth at MCP boundary: reject any legacy daemon response carrying master daemonToken!
+    if (res.data?.wsUrl && String(res.data.wsUrl).includes('daemonToken=')) {
+      return textResult(
+        'Rejected legacy daemon bootstrap response exposing master daemonToken. Restart AC daemon to upgrade to protocol v2.',
+        { ok: false, legacyDaemonRejected: true },
+        true,
+      );
+    }
     return textResult('bootstrapped', res.data, res.status >= 400);
   }
 
@@ -820,7 +834,13 @@ async function executeTool(name, args = {}) {
       dataDir: DATA_DIR,
       method: 'POST',
       pathname: '/api/stream/poll',
-      body: { sinceSeq: Number(args.sinceSeq) || 0, paneIds: args.paneIds || null, maxWaitMs },
+      body: {
+        sinceSeq: Number(args.sinceSeq) || 0,
+        eventSeq: args.eventSeq !== undefined ? Number(args.eventSeq) : null,
+        paneCursors: args.paneCursors && typeof args.paneCursors === 'object' ? args.paneCursors : null,
+        paneIds: args.paneIds || null,
+        maxWaitMs,
+      },
       timeoutMs: maxWaitMs + 5000,
     });
     return textResult('polled', res.data, res.status >= 400);
@@ -922,7 +942,7 @@ async function handleRpc(msg) {
         },
         serverInfo: {
           name: 'ac-hub',
-          version: '0.1.0',
+          version: '0.2.0',
         },
       });
       return;

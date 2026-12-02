@@ -125,9 +125,10 @@ export function buildAgentSpawnEnv({
   taskId = '',
   hookDepth = 1,
   daemonPort = 0,
-  daemonToken = '',
   extraEnv = {},
 } = {}) {
+  // SECURITY: NEVER pass master daemonToken into managed PTY environments!
+  // Per-pane scoped hook credentials are passed exclusively to hook callbacks.
   const env = {
     PATH: buildEnrichedPath(),
     TERM: 'xterm-256color',
@@ -140,7 +141,6 @@ export function buildAgentSpawnEnv({
     ...(paneId ? { AC_PANE_ID: paneId } : {}),
     ...(taskId ? { AC_TASK_ID: taskId } : {}),
     ...(daemonPort ? { AC_DAEMON_PORT: String(daemonPort) } : {}),
-    ...(daemonToken ? { AC_DAEMON_TOKEN: daemonToken } : {}),
   };
 
   if (agent === 'claude') {
@@ -153,7 +153,17 @@ export function buildAgentSpawnEnv({
     if (v !== undefined && v !== null) env[k] = String(v);
   }
 
-  const unsetEnv = [];
+  // Explicitly strip ALL daemon & Antigravity Sidecar/LS credentials from managed PTYs!
+  const unsetEnv = [
+    'AC_DAEMON_TOKEN',
+    'ANTIGRAVITY_SIDECAR_UI_TOKEN',
+    'SIDECAR_TOKEN',
+    'ANTIGRAVITY_CSRF_TOKEN',
+    'AC_DATA_DIR',
+    'PLUGIN_DATA',
+    'ANTIGRAVITY_EXECUTABLE_DATA_DIR',
+  ];
+  for (const k of unsetEnv) delete env[k];
   if (oauthProtected) {
     // Prevent ambient API keys from silently overriding ChatGPT/Claude OAuth subscriptions
     unsetEnv.push('ANTHROPIC_API_KEY', 'OPENAI_API_KEY');
@@ -214,14 +224,14 @@ export function checkCommandSafety(commandText, { cwd = '', isIsolatedWorktree =
  * SessionStart / Stop / Notification / PermissionRequest HTTP callbacks without
  * touching ~/.claude/settings.json.
  */
-export function buildClaudeInlineHookSettings({ daemonPort, daemonToken, paneId, workspaceCwd }) {
-  if (!daemonPort || !daemonToken) return null;
+export function buildClaudeInlineHookSettings({ daemonPort, hookToken, paneId, workspaceCwd }) {
+  if (!daemonPort || !hookToken) return null;
   const baseUrl = `http://127.0.0.1:${daemonPort}/api/hooks/claude?paneId=${encodeURIComponent(paneId)}&cwd=${encodeURIComponent(workspaceCwd || '')}`;
   const makeHttpHook = (eventName) => ({
     type: 'http',
     url: `${baseUrl}&event=${encodeURIComponent(eventName)}`,
     headers: {
-      Authorization: `Bearer ${daemonToken}`,
+      Authorization: `Bearer ${hookToken}`,
     },
     timeout: 5,
   });

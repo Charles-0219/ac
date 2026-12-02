@@ -590,6 +590,9 @@ async function init() {
     onData: (paneId, bytes) => {
       state.hosts.get(paneId)?.writeBytes(bytes);
     },
+    onSnapshot: (paneId, bytes) => {
+      state.hosts.get(paneId)?.restoreSnapshotBytes(bytes);
+    },
     onPanes: (panes) => syncPanesList(panes),
     onEvent: (ev) => {
       if (ev.type === 'waiting_approval') {

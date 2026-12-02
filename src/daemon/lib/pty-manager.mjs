@@ -89,6 +89,7 @@ export class PtyManager extends EventEmitter {
   }) {
     const resolvedCwd = path.resolve(cwd || process.cwd());
     const sessionId = resumeSessionId || crypto.randomUUID();
+    const hookToken = crypto.randomBytes(24).toString('hex');
     let cmd = customCmd;
     let args = [...(customArgs || [])];
 
@@ -109,7 +110,7 @@ export class PtyManager extends EventEmitter {
         if (model) args.push('--model', model);
         const inlineHooks = buildClaudeInlineHookSettings({
           daemonPort: this.daemonPort,
-          daemonToken: this.daemonToken,
+          hookToken,
           paneId,
           workspaceCwd: resolvedCwd,
         });
@@ -144,10 +145,9 @@ export class PtyManager extends EventEmitter {
       oauthProtected,
       paneId,
       daemonPort: this.daemonPort,
-      daemonToken: this.daemonToken,
     });
 
-    return { cmd, args, cwd: resolvedCwd, env, unsetEnv, sessionId };
+    return { cmd, args, cwd: resolvedCwd, env, unsetEnv, sessionId, hookToken };
   }
 
   /**
@@ -239,6 +239,7 @@ export class PtyManager extends EventEmitter {
       isWorktree: Boolean(options.isWorktree || spec.cwd.includes(`${path.sep}.worktrees${path.sep}`)),
       oauthProtected,
       sessionId: spec.sessionId,
+      hookToken: spec.hookToken,
       transcriptPath: '',
       lastAssistantMessage: '',
       status: 'starting',
@@ -258,6 +259,8 @@ export class PtyManager extends EventEmitter {
       serializeAddon,
       proc,
       chunks: [],
+      droppedBeforeSeq: 0,
+      appliedSeq: this.globalSeq,
       pendingQueue: [],
       outLineBuf: '',
       lastNotifyTitle: '',
@@ -365,8 +368,12 @@ export class PtyManager extends EventEmitter {
       // Sniff OSC 9 / 99 / 777 notifications & BEL
       this._sniffTerminalSignals(pane, rawBuf.toString('utf8'));
 
-      // Feed into headless VT mirror
-      pane.term.write(rawBuf);
+      // Allocate seq BEFORE queuing async term.write so appliedSeq accurately marks
+      // the exact last sequence committed inside the headless VT mirror!
+      const seq = this._pushOutputChunk(pane, msg.d, rawBuf);
+      pane.term.write(rawBuf, () => {
+        if (seq > pane.appliedSeq) pane.appliedSeq = seq;
+      });
 
       // Update working state (unless waiting_approval was explicitly set by Hook)
       if (pane.status === 'starting' || pane.status === 'idle' || pane.status === 'done') {
@@ -381,8 +388,6 @@ export class PtyManager extends EventEmitter {
         }
       }, 2600);
       if (pane.idleTimer?.unref) pane.idleTimer.unref();
-
-      this._pushOutputChunk(pane, msg.d, rawBuf);
     }
   }
 
@@ -406,10 +411,24 @@ export class PtyManager extends EventEmitter {
     const seq = this._nextSeq();
     pane.chunks.push({ seq, dataB64, ts: Date.now(), bytes: rawBuf.length });
     if (pane.chunks.length > MAX_CHUNK_HISTORY) {
-      pane.chunks.splice(0, pane.chunks.length - MAX_CHUNK_HISTORY);
+      const removed = pane.chunks.splice(0, pane.chunks.length - MAX_CHUNK_HISTORY);
+      const lastDropped = removed[removed.length - 1];
+      if (lastDropped && lastDropped.seq > pane.droppedBeforeSeq) {
+        pane.droppedBeforeSeq = lastDropped.seq;
+      }
     }
     this.emit('pty-data', { paneId: pane.paneId, seq, dataB64 });
     this._notifyPollWaiters();
+    return seq;
+  }
+
+  verifyPaneHookToken(paneId, token) {
+    const pane = this.panes.get(paneId);
+    if (!pane || !pane.hookToken || !token) return false;
+    const a = Buffer.from(String(pane.hookToken), 'utf8');
+    const b = Buffer.from(String(token), 'utf8');
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
   }
 
   /**
@@ -418,37 +437,38 @@ export class PtyManager extends EventEmitter {
   handleHookEvent({ paneId, agent = 'claude', eventName, payload = {} }) {
     const pane = this.panes.get(paneId);
     if (!pane) return { ok: false, reason: 'pane not found' };
+    const safePayload = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
 
-    if (payload.session_id) pane.sessionId = String(payload.session_id);
-    if (payload.transcript_path) pane.transcriptPath = String(payload.transcript_path);
-    if (payload.last_assistant_message) {
-      pane.lastAssistantMessage = String(payload.last_assistant_message);
+    if (safePayload.session_id) pane.sessionId = String(safePayload.session_id);
+    if (safePayload.transcript_path) pane.transcriptPath = String(safePayload.transcript_path);
+    if (safePayload.last_assistant_message) {
+      pane.lastAssistantMessage = String(safePayload.last_assistant_message);
     }
 
-    const ev = String(eventName || payload.hook_event_name || '').trim();
+    const ev = String(eventName || safePayload.hook_event_name || '').trim();
     if (ev === 'SessionStart') {
       pane.status = 'idle';
       this._recordEvent({ type: 'session_start', paneId, agent, sessionId: pane.sessionId });
     } else if (ev === 'PermissionRequest') {
       pane.status = 'waiting_approval';
-      pane.attentionMessage = payload.tool_name
-        ? `Permission requested for ${payload.tool_name}`
-        : payload.message || 'Agent is waiting for user approval';
+      pane.attentionMessage = safePayload.tool_name
+        ? `Permission requested for ${safePayload.tool_name}`
+        : safePayload.message || 'Agent is waiting for user approval';
       this._recordEvent({
         type: 'waiting_approval',
         paneId,
         agent,
         message: pane.attentionMessage,
-        toolName: payload.tool_name || '',
+        toolName: safePayload.tool_name || '',
         source: 'hook',
       });
     } else if (ev === 'Notification') {
-      const msg = payload.message || payload.notification_type || 'Notification';
+      const msg = safePayload.message || safePayload.notification_type || 'Notification';
       pane.attentionMessage = String(msg);
-      if (payload.notification_type === 'permission_prompt' || /permission|approv/i.test(msg)) {
+      if (safePayload.notification_type === 'permission_prompt' || /permission|approv/i.test(msg)) {
         pane.status = 'waiting_approval';
         this._recordEvent({ type: 'waiting_approval', paneId, agent, message: pane.attentionMessage, source: 'hook' });
-      } else if (payload.notification_type === 'idle_prompt') {
+      } else if (safePayload.notification_type === 'idle_prompt') {
         pane.status = 'idle';
         this._recordEvent({ type: 'pane_idle', paneId, agent, source: 'hook' });
         this._drainPendingQueue(pane);
@@ -611,7 +631,9 @@ export class PtyManager extends EventEmitter {
   }
 
   /**
-   * Serializes exact VT state + scrollback from @xterm/headless for instant reconnect.
+   * Serializes exact VT state + scrollback from @xterm/headless labeled with
+   * `pane.appliedSeq` (the exact last chunk committed inside `term.write` callback),
+   * so queued writes with `seq > appliedSeq` are never falsely acknowledged or skipped.
    */
   getSerializedSnapshot(paneId) {
     const pane = this.panes.get(paneId);
@@ -626,7 +648,7 @@ export class PtyManager extends EventEmitter {
       paneId,
       cols: pane.cols,
       rows: pane.rows,
-      seq: this.globalSeq,
+      seq: pane.appliedSeq,
       serializedB64: Buffer.from(serialized, 'utf8').toString('base64'),
     };
   }
@@ -696,45 +718,88 @@ export class PtyManager extends EventEmitter {
   }
 
   /**
+   * Computes exact missed chunks or full serialized resync snapshots using per-pane
+   * cursors (`paneCursors[paneId]`, falling back to `sinceSeq`) plus an independent
+   * `eventSeq` cursor, so an idle pane NEVER causes duplicate replay on a busy pane!
+   */
+  getReplaySince(sinceSeq = 0, paneIds = null, { paneCursors = null, eventSeq = null } = {}) {
+    const targetIds = Array.isArray(paneIds) && paneIds.length > 0 ? paneIds : Array.from(this.panes.keys());
+    const chunksByPane = {};
+    const resyncSnapshots = {};
+    const nextPaneCursors = {};
+    const effectiveEventSince = Number.isFinite(Number(eventSeq)) && eventSeq !== null ? Number(eventSeq) : Number(sinceSeq) || 0;
+    let nextEventSeq = effectiveEventSince;
+    let maxSeen = Number(sinceSeq) || 0;
+    let hasData = false;
+
+    for (const id of targetIds) {
+      const pane = this.panes.get(id);
+      if (!pane) continue;
+      const paneSince =
+        paneCursors && Object.prototype.hasOwnProperty.call(paneCursors, id) && Number.isFinite(Number(paneCursors[id]))
+          ? Number(paneCursors[id])
+          : Number(sinceSeq) || 0;
+      let paneMax = paneSince;
+
+      // History overflow: force authoritative serialized snapshot resync AND replay
+      // any queued chunks strictly newer than `snap.seq` (appliedSeq)
+      if (paneSince > 0 && pane.droppedBeforeSeq > paneSince) {
+        hasData = true;
+        const snap = this.getSerializedSnapshot(id);
+        if (snap) {
+          resyncSnapshots[id] = snap;
+          if (snap.seq > paneMax) paneMax = snap.seq;
+          const tail = pane.chunks.filter((c) => c.seq > snap.seq);
+          if (tail.length > 0) {
+            const merged = Buffer.concat(tail.map((c) => Buffer.from(c.dataB64, 'base64')));
+            chunksByPane[id] = merged.toString('base64');
+            const lastTailSeq = tail[tail.length - 1].seq;
+            if (lastTailSeq > paneMax) paneMax = lastTailSeq;
+          }
+        }
+        nextPaneCursors[id] = paneMax;
+        if (paneMax > maxSeen) maxSeen = paneMax;
+        continue;
+      }
+
+      const fresh = pane.chunks.filter((c) => c.seq > paneSince);
+      if (fresh.length > 0) {
+        hasData = true;
+        const merged = Buffer.concat(fresh.map((c) => Buffer.from(c.dataB64, 'base64')));
+        chunksByPane[id] = merged.toString('base64');
+        const lastSeq = fresh[fresh.length - 1].seq;
+        if (lastSeq > paneMax) paneMax = lastSeq;
+      }
+      nextPaneCursors[id] = paneMax;
+      if (paneMax > maxSeen) maxSeen = paneMax;
+    }
+
+    const events = this.eventLog.filter((e) => e.seq > effectiveEventSince);
+    if (events.length > 0) {
+      hasData = true;
+      const lastEvSeq = events[events.length - 1].seq;
+      if (lastEvSeq > nextEventSeq) nextEventSeq = lastEvSeq;
+      if (lastEvSeq > maxSeen) maxSeen = lastEvSeq;
+    }
+
+    return { hasData, nextSeq: maxSeen, nextPaneCursors, nextEventSeq, chunksByPane, resyncSnapshots, events };
+  }
+
+  /**
    * Multiplexed long-poll for HTTP Long-Poll (Sidecar plugin://) AND MCP App fallback
    * (stays strictly at 1 in-flight poll across ALL panes!).
    */
-  async pollUpdates({ sinceSeq = 0, paneIds = null, maxWaitMs = 3000 } = {}) {
-    const collect = () => {
-      const targetIds = Array.isArray(paneIds) && paneIds.length > 0 ? paneIds : Array.from(this.panes.keys());
-      const chunksByPane = {};
-      let maxSeen = sinceSeq;
-      let hasData = false;
-
-      for (const id of targetIds) {
-        const pane = this.panes.get(id);
-        if (!pane) continue;
-        const fresh = pane.chunks.filter((c) => c.seq > sinceSeq);
-        if (fresh.length > 0) {
-          hasData = true;
-          // Micro-coalesce consecutive chunks into one buffer per pane
-          const merged = Buffer.concat(fresh.map((c) => Buffer.from(c.dataB64, 'base64')));
-          chunksByPane[id] = merged.toString('base64');
-          const lastSeq = fresh[fresh.length - 1].seq;
-          if (lastSeq > maxSeen) maxSeen = lastSeq;
-        }
-      }
-
-      const events = this.eventLog.filter((e) => e.seq > sinceSeq);
-      if (events.length > 0) {
-        hasData = true;
-        const lastEvSeq = events[events.length - 1].seq;
-        if (lastEvSeq > maxSeen) maxSeen = lastEvSeq;
-      }
-
-      return { hasData, nextSeq: maxSeen, chunksByPane, events };
-    };
+  async pollUpdates({ sinceSeq = 0, paneCursors = null, eventSeq = null, paneIds = null, maxWaitMs = 3000 } = {}) {
+    const collect = () => this.getReplaySince(sinceSeq, paneIds, { paneCursors, eventSeq });
 
     const immediate = collect();
     if (immediate.hasData || maxWaitMs <= 0) {
       return {
         seq: immediate.nextSeq,
+        paneCursors: immediate.nextPaneCursors,
+        eventSeq: immediate.nextEventSeq,
         chunksByPane: immediate.chunksByPane,
+        resyncSnapshots: immediate.resyncSnapshots,
         events: immediate.events,
         panes: this.listPanes(),
       };
@@ -747,12 +812,14 @@ export class PtyManager extends EventEmitter {
         settled = true;
         this.pollWaiters.delete(onWake);
         clearTimeout(timer);
-        // Tiny 8ms coalesce window so multi-chunk ANSI escapes travel together
         setTimeout(() => {
           const res = collect();
           resolve({
             seq: res.nextSeq,
+            paneCursors: res.nextPaneCursors,
+            eventSeq: res.nextEventSeq,
             chunksByPane: res.chunksByPane,
+            resyncSnapshots: res.resyncSnapshots,
             events: res.events,
             panes: this.listPanes(),
           });

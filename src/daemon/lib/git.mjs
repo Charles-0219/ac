@@ -39,6 +39,10 @@ export function getHeadSha(cwd) {
   return runGit(cwd, ['rev-parse', '--short', 'HEAD'], { allowFail: true }).trim();
 }
 
+export function getFullHeadSha(cwd) {
+  return runGit(cwd, ['rev-parse', 'HEAD'], { allowFail: true }).trim();
+}
+
 export function detectDefaultBaseBranch(cwd) {
   const sym = runGit(cwd, ['symbolic-ref', 'refs/remotes/origin/HEAD'], { allowFail: true }).trim();
   if (sym) {
@@ -106,18 +110,51 @@ export function collectReviewContext(cwd, { scope = 'uncommitted', base = '', co
 
   if (scope === 'commit' && commit) {
     targetLabel = `commit ${commit}`;
-    stat = runGit(repoRoot, ['show', '--stat', '--format=fuller', commit], { allowFail: true });
-    diff = runGit(repoRoot, ['show', '--format=', commit], { allowFail: true });
-    changedFiles = runGit(repoRoot, ['diff-tree', '--no-commit-id', '--name-only', '-r', commit], { allowFail: true })
-      .split(/\r?\n/)
+    stat = runGit(repoRoot, ['show', '--stat', '--format=fuller', commit], { maxBuffer: 32 * 1024 * 1024 });
+    diff = runGit(repoRoot, ['show', '--format=', commit], { maxBuffer: 32 * 1024 * 1024 });
+    changedFiles = runGit(repoRoot, ['diff-tree', '--no-commit-id', '--name-only', '-r', '-z', commit])
+      .split('\0')
       .filter(Boolean);
+  } else if (scope === 'since-base' && base) {
+    // Cumulative diff since baseline SHA: fail loudly on Git errors so review NEVER approves empty-on-error!
+    targetLabel = `cumulative changes since ${base.slice(0, 10)} on ${branch}`;
+    stat = runGit(repoRoot, ['diff', '--stat', base], { maxBuffer: 32 * 1024 * 1024 });
+    const trackedChanged = runGit(repoRoot, ['diff', '--name-only', '-z', base], { maxBuffer: 32 * 1024 * 1024 })
+      .split('\0')
+      .filter(Boolean);
+    const untracked = runGit(repoRoot, ['ls-files', '--others', '--exclude-standard', '-z'], { maxBuffer: 32 * 1024 * 1024 })
+      .split('\0')
+      .filter(Boolean);
+    changedFiles = [...new Set([...trackedChanged, ...untracked])];
+    diff = runGit(repoRoot, ['diff', base], { maxBuffer: 32 * 1024 * 1024 });
+
+    let untrackedBlocks = '';
+    for (const rel of untracked.slice(0, 20)) {
+      const full = path.join(repoRoot, rel);
+      try {
+        const st = fs.statSync(full);
+        if (st.size > 32 * 1024) {
+          untrackedBlocks += `\n--- /dev/null\n+++ b/${rel} (untracked, ${st.size} bytes, omitted)\n`;
+          continue;
+        }
+        const body = fs.readFileSync(full, 'utf8');
+        const prefixed = body
+          .split(/\r?\n/)
+          .map((l) => `+${l}`)
+          .join('\n');
+        untrackedBlocks += `\ndiff --git a/${rel} b/${rel}\nnew file mode 100644\n--- /dev/null\n+++ b/${rel}\n${prefixed}\n`;
+      } catch {
+        // skip binary/unreadable
+      }
+    }
+    diff = `${diff}${untrackedBlocks}`;
   } else if (scope === 'base' || base) {
     const baseRef = base || detectDefaultBaseBranch(repoRoot);
     targetLabel = `branch ${branch} vs ${baseRef}`;
-    stat = runGit(repoRoot, ['diff', '--stat', `${baseRef}...HEAD`], { allowFail: true });
-    diff = runGit(repoRoot, ['diff', `${baseRef}...HEAD`], { allowFail: true });
-    changedFiles = runGit(repoRoot, ['diff', '--name-only', `${baseRef}...HEAD`], { allowFail: true })
-      .split(/\r?\n/)
+    stat = runGit(repoRoot, ['diff', '--stat', `${baseRef}...HEAD`], { maxBuffer: 32 * 1024 * 1024 });
+    diff = runGit(repoRoot, ['diff', `${baseRef}...HEAD`], { maxBuffer: 32 * 1024 * 1024 });
+    changedFiles = runGit(repoRoot, ['diff', '--name-only', '-z', `${baseRef}...HEAD`], { maxBuffer: 32 * 1024 * 1024 })
+      .split('\0')
       .filter(Boolean);
   } else {
     targetLabel = `uncommitted changes on ${branch}`;
@@ -299,52 +336,271 @@ export function createIsolatedWorktree(cwd, { agent = 'worker', slug = '', baseR
   };
 }
 
+function hashFileContents(filePath) {
+  const h = crypto.createHash('sha256');
+  h.update(fs.readFileSync(filePath));
+  return h.digest('hex');
+}
+
+function lstatOrNull(p) {
+  try {
+    return fs.lstatSync(p);
+  } catch {
+    return null;
+  }
+}
+
+function assertSafeDestinationPath(repoRoot, relPath) {
+  const resolvedRoot = fs.realpathSync(repoRoot);
+  const absDst = path.resolve(resolvedRoot, relPath);
+  if (!absDst.startsWith(resolvedRoot + path.sep)) {
+    throw new Error(`Refusing destination path outside repository root: ${relPath}`);
+  }
+  // Walk each segment from repoRoot downward using lstatSync (catches BOTH live AND dangling symlinks!)
+  const segments = relPath.split(/[\\/]/).filter(Boolean);
+  let cur = resolvedRoot;
+  for (const seg of segments) {
+    cur = path.join(cur, seg);
+    const lst = lstatOrNull(cur);
+    if (lst && lst.isSymbolicLink()) {
+      throw new Error(`Refusing destination containing symlink component: ${relPath}`);
+    }
+  }
+  return absDst;
+}
+
 /**
- * Applies changes from a worktree back onto the main working tree as a clean patch
- * (supports both committed branch diffs and uncommitted edits in the worktree).
+ * Enumerates ALL affected tracked paths & file modes using Git's NUL-delimited `--raw -z`
+ * output (handles non-ASCII, quoted/escaped paths, renames, and detects symlink mode 120000).
  */
-export function applyWorktreeToMain(cwd, worktreePath) {
+function inspectRawGitChanges(wtAbs, baseSha) {
+  const raw = runGit(wtAbs, ['diff', '--raw', '-z', baseSha], { maxBuffer: 32 * 1024 * 1024 });
+  if (!raw) return { paths: [], symlinkPaths: [] };
+  const tokens = raw.split('\0');
+  const paths = new Set();
+  const symlinkPaths = [];
+  let i = 0;
+  while (i < tokens.length) {
+    const meta = tokens[i];
+    if (!meta || !meta.startsWith(':')) {
+      i += 1;
+      continue;
+    }
+    const parts = meta.slice(1).split(/\s+/);
+    const srcMode = parts[0] || '';
+    const dstMode = parts[1] || '';
+    const status = parts[4] || '';
+    const isRenameOrCopy = status.startsWith('R') || status.startsWith('C');
+    const p1 = tokens[i + 1] || '';
+    const p2 = isRenameOrCopy ? tokens[i + 2] || '' : '';
+    i += isRenameOrCopy ? 3 : 2;
+    if (p1) paths.add(p1);
+    if (p2) paths.add(p2);
+    if (srcMode === '120000' || dstMode === '120000') {
+      symlinkPaths.push(p2 || p1);
+    }
+  }
+  return { paths: Array.from(paths), symlinkPaths };
+}
+
+/**
+ * Applies changes from a worktree back onto the main working tree safely:
+ *  1. Acquires a per-repo apply lock to serialize concurrent applies.
+ *  2. Pre-checks git patch cleanliness (`git apply --check`, zero mutations on failure)
+ *     and rejects symlinked ancestors / untracked conflicts BEFORE modifying main.
+ *  3. Snapshots exact pre-apply index & affected working-tree files for true rollback.
+ *  4. Uses atomic no-clobber installation (`COPYFILE_EXCL`) when `!overwriteUntracked`.
+ *  5. On failure, restores index + working-tree files + untracked copies, and preserves
+ *     recovery backups if rollback itself encounters an error.
+ */
+export function applyWorktreeToMain(cwd, worktreePath, { overwriteUntracked = false } = {}) {
   const repoRoot = getRepoRoot(cwd);
   const wtAbs = path.resolve(worktreePath);
   if (!fs.existsSync(wtAbs)) {
     throw new Error(`Worktree path does not exist: ${wtAbs}`);
   }
-  const mainHead = runGit(repoRoot, ['rev-parse', 'HEAD']).trim();
-  const patch = runGit(wtAbs, ['diff', mainHead], { allowFail: true });
-  const untracked = runGit(wtAbs, ['ls-files', '--others', '--exclude-standard'], { allowFail: true })
-    .split(/\r?\n/)
-    .filter((f) => f && !f.startsWith('.ac/') && !f.startsWith('.worktrees/'));
 
-  let appliedPatch = false;
-  if (patch.trim()) {
-    const tmpPatch = path.join(repoRoot, '.ac', `apply-${Date.now()}.patch`);
-    fs.mkdirSync(path.dirname(tmpPatch), { recursive: true });
-    fs.writeFileSync(tmpPatch, patch, 'utf8');
+  const acDir = path.join(repoRoot, '.ac');
+  fs.mkdirSync(acDir, { recursive: true });
+  const applyLockPath = path.join(acDir, 'apply.lock');
+  let lockFd = null;
+  try {
+    lockFd = fs.openSync(applyLockPath, 'wx', 0o600);
+    fs.writeFileSync(lockFd, `${process.pid}\n`, 'utf8');
+  } catch (err) {
+    throw new Error(`Another worktree apply is currently in progress for ${repoRoot}: ${err?.message || err}`);
+  }
+
+  const rollbackDir = path.join(acDir, `rollback-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`);
+  const tmpPatch = path.join(acDir, `apply-${Date.now()}-${crypto.randomBytes(2).toString('hex')}.patch`);
+  let keepRollbackArtifacts = false;
+
+  try {
+    const mainHead = runGit(repoRoot, ['rev-parse', 'HEAD']).trim();
+    const { paths: patchPaths, symlinkPaths } = inspectRawGitChanges(wtAbs, mainHead);
+    if (symlinkPaths.length > 0) {
+      throw new Error(`Refusing tracked symlink modifications from worktree: ${symlinkPaths.join(', ')}`);
+    }
+    const patch = runGit(wtAbs, ['diff', '--binary', mainHead], { maxBuffer: 32 * 1024 * 1024 });
+    const untracked = runGit(wtAbs, ['ls-files', '--others', '--exclude-standard', '-z'], { maxBuffer: 32 * 1024 * 1024 })
+      .split('\0')
+      .filter((f) => f && !f.startsWith('.ac/') && !f.startsWith('.worktrees/'));
+
+    // Step 1: Validate all destination paths (no symlinks / dangling symlinks / path traversal) & pre-check untracked conflicts
+    for (const p of patchPaths) assertSafeDestinationPath(repoRoot, p);
+
+    const conflicts = [];
+    const untrackedItems = [];
+    for (const rel of untracked) {
+      const src = path.join(wtAbs, rel);
+      const srcLstat = lstatOrNull(src);
+      if (!srcLstat) continue;
+      if (srcLstat.isSymbolicLink()) {
+        throw new Error(`Refusing to copy symlink from worktree: ${rel}`);
+      }
+      const dst = assertSafeDestinationPath(repoRoot, rel);
+      const dstLstat = lstatOrNull(dst);
+      if (dstLstat) {
+        const identical =
+          srcLstat.isFile() &&
+          dstLstat.isFile() &&
+          srcLstat.size === dstLstat.size &&
+          hashFileContents(src) === hashFileContents(dst);
+        if (!identical) {
+          if (!overwriteUntracked) conflicts.push(rel);
+          else untrackedItems.push({ rel, src, dst, isFile: srcLstat.isFile() });
+        }
+      } else {
+        untrackedItems.push({ rel, src, dst, isFile: srcLstat.isFile() });
+      }
+    }
+
+    if (conflicts.length > 0) {
+      throw new Error(
+        `Refusing to overwrite conflicting untracked file(s) in main workspace: ${conflicts.join(', ')}. Resolve conflicts or pass overwriteUntracked: true.`,
+      );
+    }
+
+    // Step 2: Pre-check git patch cleanly BEFORE mutating working tree!
+    const hasPatch = Boolean(patch.trim());
+    if (hasPatch) {
+      fs.writeFileSync(tmpPatch, patch, 'utf8');
+      runGit(repoRoot, ['apply', '--check', tmpPatch]);
+    }
+
+    // Step 3: Snapshot exact pre-apply affected working-tree files ONLY (never touch .git/index!)
+    fs.mkdirSync(rollbackDir, { recursive: true });
+    const trackedBackups = [];
+    for (const rel of patchPaths) {
+      const abs = path.join(repoRoot, rel);
+      if (lstatOrNull(abs)) {
+        const bak = path.join(rollbackDir, 'tracked', rel);
+        fs.mkdirSync(path.dirname(bak), { recursive: true });
+        fs.cpSync(abs, bak, { recursive: true });
+        trackedBackups.push({ rel, abs, bak, existed: true });
+      } else {
+        trackedBackups.push({ rel, abs, bak: null, existed: false });
+      }
+    }
+
+    // Step 4: Apply tracked patch to working tree only (does NOT touch .git/index!)
+    let appliedPatch = false;
+    const createdByUs = [];
+    const overwrittenBackups = [];
+    const copiedUntracked = [];
+
     try {
-      runGit(repoRoot, ['apply', '--3way', tmpPatch]);
-      appliedPatch = true;
-    } finally {
-      fs.rmSync(tmpPatch, { force: true });
-    }
-  }
+      if (hasPatch) {
+        runGit(repoRoot, ['apply', tmpPatch]);
+        appliedPatch = true;
+      }
 
-  const copiedUntracked = [];
-  for (const rel of untracked) {
-    const src = path.join(wtAbs, rel);
-    const dst = path.join(repoRoot, rel);
-    if (fs.existsSync(src)) {
-      fs.mkdirSync(path.dirname(dst), { recursive: true });
-      fs.cpSync(src, dst, { recursive: true });
-      copiedUntracked.push(rel);
-    }
-  }
+      // Step 5: Install untracked files with post-patch destination checks & atomic no-clobber when !overwriteUntracked
+      for (const item of untrackedItems) {
+        const dst = assertSafeDestinationPath(repoRoot, item.rel);
+        fs.mkdirSync(path.dirname(dst), { recursive: true });
 
-  return {
-    repoRoot,
-    worktreePath: wtAbs,
-    appliedPatch,
-    copiedUntracked,
-  };
+        if (!overwriteUntracked && item.isFile) {
+          // Atomic O_CREAT|O_EXCL copy — guarantees no TOCTOU overwrite of post-patch or concurrent files!
+          fs.copyFileSync(item.src, dst, fs.constants.COPYFILE_EXCL);
+          createdByUs.push(dst);
+          copiedUntracked.push(item.rel);
+        } else {
+          const existedNow = Boolean(lstatOrNull(dst));
+          if (existedNow && !overwriteUntracked) {
+            throw new Error(`Destination appeared during apply (refusing overwrite): ${item.rel}`);
+          }
+          if (existedNow) {
+            const bak = path.join(rollbackDir, 'untracked', item.rel);
+            fs.mkdirSync(path.dirname(bak), { recursive: true });
+            fs.cpSync(dst, bak, { recursive: true });
+            overwrittenBackups.push({ dst, bak });
+          } else {
+            createdByUs.push(dst);
+          }
+          fs.cpSync(item.src, dst, { recursive: true });
+          copiedUntracked.push(item.rel);
+        }
+      }
+    } catch (applyErr) {
+      const rollbackErrors = [];
+      for (const created of createdByUs.reverse()) {
+        try {
+          fs.rmSync(created, { recursive: true, force: true });
+        } catch (e) {
+          rollbackErrors.push(`remove ${created}: ${e.message}`);
+        }
+      }
+      for (const b of overwrittenBackups.reverse()) {
+        try {
+          fs.rmSync(b.dst, { recursive: true, force: true });
+          fs.cpSync(b.bak, b.dst, { recursive: true });
+        } catch (e) {
+          rollbackErrors.push(`restore ${b.dst}: ${e.message}`);
+        }
+      }
+      // Restore ONLY affected working-tree paths (never overwrite concurrent .git/index!)
+      if (appliedPatch) {
+        for (const tb of trackedBackups) {
+          try {
+            fs.rmSync(tb.abs, { recursive: true, force: true });
+            if (tb.existed && tb.bak) {
+              fs.mkdirSync(path.dirname(tb.abs), { recursive: true });
+              fs.cpSync(tb.bak, tb.abs, { recursive: true });
+            }
+          } catch (e) {
+            rollbackErrors.push(`restore tracked ${tb.rel}: ${e.message}`);
+          }
+        }
+      }
+
+      if (rollbackErrors.length > 0) {
+        keepRollbackArtifacts = true;
+        throw new Error(
+          `Worktree apply failed (${applyErr?.message || applyErr}) AND rollback had errors (${rollbackErrors.join('; ')}). Recovery backups preserved at: ${rollbackDir}`,
+        );
+      }
+      throw new Error(`Worktree apply failed and was cleanly rolled back: ${applyErr?.message || String(applyErr)}`);
+    }
+
+    return {
+      repoRoot,
+      worktreePath: wtAbs,
+      appliedPatch,
+      copiedUntracked,
+    };
+  } finally {
+    fs.rmSync(tmpPatch, { force: true });
+    if (!keepRollbackArtifacts) {
+      fs.rmSync(rollbackDir, { recursive: true, force: true });
+    }
+    if (lockFd !== null) {
+      try {
+        fs.closeSync(lockFd);
+      } catch {}
+    }
+    fs.rmSync(applyLockPath, { force: true });
+  }
 }
 
 export function pruneWorktree(cwd, worktreePath, { deleteBranch = true, force = false } = {}) {

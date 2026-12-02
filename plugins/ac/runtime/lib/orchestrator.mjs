@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { collectReviewContext, createIsolatedWorktree } from './git.mjs';
+import { collectReviewContext, createIsolatedWorktree, getFullHeadSha, isGitRepo } from './git.mjs';
 import {
   blockingFindingSignatures,
   loadPromptFile,
@@ -189,6 +189,13 @@ export async function runAutoOrchestration({
     saveOrchestrationState(taskDir, state);
   }
 
+  // Capture baseline HEAD SHA before writer runs so committed changes CANNOT bypass adversarial review!
+  const baselineHeadSha = isGitRepo(workCwd) ? getFullHeadSha(workCwd) : '';
+  if (baselineHeadSha) {
+    state.baselineHeadSha = baselineHeadSha;
+    saveOrchestrationState(taskDir, state);
+  }
+
   const execWriter = runners.execWriter || (async ({ prompt, round }) => {
     if (writer === 'codex') {
       return runCodexExec({
@@ -216,7 +223,9 @@ export async function runAutoOrchestration({
     runAdversarialReview({
       cwd: workCwd,
       reviewer,
-      scope: 'uncommitted',
+      // Review cumulative diff since baselineHeadSha (covers commits + staged + unstaged + untracked!)
+      scope: baselineHeadSha ? 'since-base' : 'uncommitted',
+      base: baselineHeadSha,
       focus,
       // REDACTION RULE: pass ONLY specText + real git diff, NEVER writer's rationale!
       specContext: specText,
@@ -272,16 +281,31 @@ export async function runAutoOrchestration({
     emitStage('review', { reviewer, round });
     const revRes = await execReviewer({ round, reviewer, cwd: workCwd });
     finalReview = revRes;
-    const reviewObj = revRes.review || { verdict: 'needs-attention', findings: [], summary: '' };
+    const reviewObj = revRes?.review || { parsed: false, verdict: 'needs-attention', findings: [], summary: '' };
     const sigs = blockingFindingSignatures(reviewObj);
 
+    roundRecord.reviewOk = Boolean(revRes?.ok);
+    roundRecord.reviewParsed = Boolean(reviewObj.parsed);
     roundRecord.reviewVerdict = reviewObj.verdict;
-    roundRecord.reviewSessionId = revRes.sessionId || '';
+    roundRecord.reviewSessionId = revRes?.sessionId || '';
     roundRecord.blockingCount = sigs.length;
     roundRecord.findings = reviewObj.findings || [];
 
-    // Check pass condition
-    if (reviewObj.verdict === 'approve' || sigs.length === 0) {
+    // Fail-closed: reviewer execution failure or unparseable schema output MUST NOT pass as approved!
+    if (!revRes?.ok || !reviewObj.parsed) {
+      roundRecord.error =
+        !revRes?.ok
+          ? revRes?.stderr || `Reviewer (${reviewer}) exited with error`
+          : `Reviewer (${reviewer}) output failed strict review JSON schema parsing`;
+      state.rounds.push(roundRecord);
+      state.status = 'needs_human';
+      haltedReason = `Review failed closed in round ${round}: ${roundRecord.error}. Escalating for human review.`;
+      saveOrchestrationState(taskDir, state);
+      break;
+    }
+
+    // Check pass condition strictly: process ok + schema parsed + explicit approve + zero critical/high findings
+    if (reviewObj.verdict === 'approve' && sigs.length === 0) {
       state.rounds.push(roundRecord);
       state.status = 'completed';
       emitStage('done', { verdict: 'approve', round });
@@ -289,23 +313,29 @@ export async function runAutoOrchestration({
     }
 
     // Circuit breaker: identical blocking finding signatures across consecutive rounds
+    const effectiveSigs =
+      sigs.length > 0
+        ? sigs
+        : (reviewObj.findings || []).length > 0
+          ? reviewObj.findings.map((f) => `${f.file}:${f.line_start}-${f.line_end}:${f.severity}`).sort()
+          : [`verdict:${reviewObj.verdict}:${String(reviewObj.summary || '').slice(0, 120)}`];
     const prevKey = state.previousBlockingSignatures.join('|');
-    const curKey = sigs.join('|');
+    const curKey = effectiveSigs.join('|');
     if (round > 1 && prevKey && prevKey === curKey) {
       roundRecord.circuitBroken = true;
       state.rounds.push(roundRecord);
       state.status = 'needs_human';
-      haltedReason = `Circuit breaker triggered at round ${round}: identical high/critical findings persisted (${curKey}). Escalating for human takeover.`;
+      haltedReason = `Circuit breaker triggered at round ${round}: identical blocking findings persisted (${curKey}). Escalating for human takeover.`;
       saveOrchestrationState(taskDir, state);
       break;
     }
-    state.previousBlockingSignatures = sigs;
+    state.previousBlockingSignatures = effectiveSigs;
     state.rounds.push(roundRecord);
     saveOrchestrationState(taskDir, state);
 
     if (round === state.maxRounds) {
       state.status = 'needs_human';
-      haltedReason = `Reached maxAutoRounds (${state.maxRounds}) with ${sigs.length} blocking finding(s) remaining. Escalating for human review.`;
+      haltedReason = `Reached maxAutoRounds (${state.maxRounds}) with verdict "${reviewObj.verdict}" (${effectiveSigs.length} unresolved issue(s)). Escalating for human review.`;
       saveOrchestrationState(taskDir, state);
       break;
     }

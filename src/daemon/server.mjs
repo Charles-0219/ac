@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { detectEnvironment } from './lib/env-auth.mjs';
@@ -12,10 +14,12 @@ import {
   listWorktrees,
   pruneWorktree,
 } from './lib/git.mjs';
+import { isProcessAlive } from './lib/jobs.mjs';
 import { listOrchestrationTasks } from './lib/orchestrator.mjs';
 import { PtyManager } from './lib/pty-manager.mjs';
 import {
   loadWorkspaceConfig,
+  readDaemonInfo,
   resolveDataDir,
   saveWorkspaceConfig,
   writeDaemonInfo,
@@ -94,8 +98,76 @@ function contentTypeFor(filePath) {
   return 'application/octet-stream';
 }
 
+const DAEMON_PROTOCOL_VERSION = 2;
+
+function getSocketLockPath(dataDir, kind = 'inst') {
+  let normalized = path.resolve(dataDir);
+  try {
+    normalized = fs.realpathSync(normalized);
+  } catch {}
+  const hash = crypto.createHash('sha256').update(normalized).digest('hex').slice(0, 16);
+  const base = fs.existsSync('/tmp') ? '/tmp' : os.tmpdir();
+  return path.join(base, `ac-${kind}-${hash}.sock`);
+}
+
+function isUnixSocketLive(sockPath) {
+  return new Promise((resolve) => {
+    const c = net.connect(sockPath);
+    const done = (live) => {
+      c.destroy();
+      resolve(live);
+    };
+    c.once('connect', () => done(true));
+    c.once('error', () => done(false));
+  });
+}
+
+/**
+ * Kernel-enforced single-owner daemon mutex using a bound Unix domain socket.
+ * Automatically released by the OS kernel on process crash/SIGKILL — immune to
+ * stale-lock rename TOCTOU races across concurrent contenders!
+ */
+async function acquireKernelInstanceSocket(dataDir) {
+  const sockPath = getSocketLockPath(dataDir, 'inst');
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const lockServer = net.createServer((s) => s.end());
+    try {
+      await new Promise((resolve, reject) => {
+        lockServer.once('error', reject);
+        lockServer.listen(sockPath, () => {
+          lockServer.removeListener('error', reject);
+          resolve();
+        });
+      });
+      try {
+        fs.chmodSync(sockPath, 0o600);
+      } catch {}
+      return { lockServer, sockPath };
+    } catch (err) {
+      try {
+        lockServer.close();
+      } catch {}
+      if (err?.code !== 'EADDRINUSE') throw err;
+      const live = await isUnixSocketLive(sockPath);
+      if (live) return null; // Kernel confirms another live daemon owns this socket!
+      try {
+        fs.unlinkSync(sockPath);
+      } catch {}
+    }
+  }
+  return null;
+}
+
 export async function startAcDaemonServer(options = {}) {
   const dataDir = resolveDataDir(options.dataDir || '');
+  // Enforce kernel-level singleton ownership per dataDir BEFORE binding/serving traffic
+  let kernelLock = null;
+  if (!options.skipDiscoveryWrite && !options.allowMultipleInstances) {
+    kernelLock = await acquireKernelInstanceSocket(dataDir);
+    if (!kernelLock) {
+      throw new Error(`Another live AC daemon already owns ${dataDir}; refusing duplicate instance.`);
+    }
+  }
   const pluginRoot =
     options.pluginRoot ||
     process.env.PLUGIN_ROOT ||
@@ -108,6 +180,7 @@ export async function startAcDaemonServer(options = {}) {
     path.join(pluginRoot, 'runtime', 'pty_bridge.py');
 
   const daemonToken = options.daemonToken || crypto.randomBytes(24).toString('hex');
+  const wsStreamToken = crypto.randomBytes(24).toString('hex');
   const sidecarUiToken =
     options.sidecarUiToken ??
     (process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN || process.env.SIDECAR_TOKEN || '');
@@ -145,16 +218,18 @@ export async function startAcDaemonServer(options = {}) {
       }
       return { ok: false };
     }
-    // Standalone test/dev mode when no Sidecar UI token is set: still require daemonToken for /api/*
-    if (urlObj.pathname.startsWith('/api/') || urlObj.pathname === '/ws') {
-      return { ok: false };
-    }
-    return { ok: true, kind: 'static' };
+    // Fail-closed: NEVER serve index.html or any API/WS anonymously without a valid token!
+    return { ok: false };
   }
 
   function corsHeaders(req) {
-    const origin = req.headers.origin;
+    const origin = String(req.headers.origin || '');
     if (!origin) return {};
+    const allowed =
+      origin === 'null' ||
+      origin.startsWith('plugin://') ||
+      /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(origin);
+    if (!allowed) return {};
     return {
       'Access-Control-Allow-Origin': origin,
       'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Sidecar-Token',
@@ -212,7 +287,33 @@ export async function startAcDaemonServer(options = {}) {
       return;
     }
 
-    // Auth check
+    // Per-pane scoped Hook callback auth (wrapped inside full error boundary so malformed hooks NEVER crash daemon!)
+    if (req.method === 'POST' && (pathname === '/api/hooks/claude' || pathname === '/api/hooks/codex')) {
+      try {
+        const { bearer } = extractRequestTokens(req, urlObj);
+        const paneId = urlObj.searchParams.get('paneId') || '';
+        const hookAuthorized =
+          constantTimeEquals(bearer, daemonToken) || ptyManager.verifyPaneHookToken(paneId, bearer);
+        if (!hookAuthorized) {
+          sendJson(res, 403, { error: 'Forbidden: invalid pane hook credential' }, cors);
+          return;
+        }
+        const agent = pathname.endsWith('/codex') ? 'codex' : 'claude';
+        const eventName = urlObj.searchParams.get('event') || '';
+        const payload = await readJsonBody(req);
+        if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+          sendJson(res, 400, { error: 'Hook payload must be a JSON object' }, cors);
+          return;
+        }
+        ptyManager.handleHookEvent({ paneId, agent, eventName, payload });
+        sendJson(res, 200, {}, cors);
+      } catch (err) {
+        sendJson(res, 400, { error: err?.message || 'Malformed hook request' }, cors);
+      }
+      return;
+    }
+
+    // Auth check (strictly daemonToken or sidecarUiToken; wsStreamToken is NOT accepted on HTTP!)
     const auth = verifyAuth(req, urlObj);
     if (!auth.ok) {
       sendJson(res, 403, { error: 'Forbidden: missing or invalid AC token' }, cors);
@@ -230,11 +331,11 @@ export async function startAcDaemonServer(options = {}) {
       }
       let content = fs.readFileSync(safePath);
       if (rel === 'index.html') {
-        const reqToken = urlObj.searchParams.get('token') || sidecarUiToken || '';
+        // NEVER embed master daemonToken in HTML; Sidecar UI uses its scoped sidecarToken only
+        const reqToken = auth.kind === 'sidecar' ? urlObj.searchParams.get('token') || sidecarUiToken || '' : '';
         const bootScript = `<script>window.__AC_BOOT__=${JSON.stringify({
           mode: 'sidecar',
           sidecarToken: reqToken,
-          daemonToken: auth.kind === 'sidecar' || !sidecarUiToken ? daemonToken : '',
           port: actualPort,
           defaultCwd: activeWorkspaceCwd,
         })};</script>`;
@@ -258,6 +359,7 @@ export async function startAcDaemonServer(options = {}) {
           200,
           {
             ok: true,
+            protocolVersion: DAEMON_PROTOCOL_VERSION,
             pid: process.pid,
             port: actualPort,
             panes: ptyManager.listPanes().length,
@@ -275,18 +377,29 @@ export async function startAcDaemonServer(options = {}) {
         const wsConfig = loadWorkspaceConfig(cwd, dataDir);
         const panes = ptyManager.listPanes();
         const snapshots = {};
+        const paneCursors = {};
+        const eventSeq = ptyManager.globalSeq;
         for (const p of panes) {
-          snapshots[p.paneId] = ptyManager.getSerializedSnapshot(p.paneId);
+          const snap = ptyManager.getSerializedSnapshot(p.paneId);
+          snapshots[p.paneId] = snap;
+          paneCursors[p.paneId] = snap ? snap.seq : 0;
         }
         sendJson(
           res,
           200,
           {
             ok: true,
+            protocolVersion: DAEMON_PROTOCOL_VERSION,
             cwd,
             port: actualPort,
-            wsUrl: `ws://127.0.0.1:${actualPort}/ws?daemonToken=${encodeURIComponent(daemonToken)}`,
-            seq: ptyManager.globalSeq,
+            // Scoped read-only WS stream token (never leaks master daemonToken to UI!)
+            wsUrl:
+              auth.kind === 'daemon'
+                ? `ws://127.0.0.1:${actualPort}/ws?wsToken=${encodeURIComponent(wsStreamToken)}`
+                : '',
+            seq: eventSeq,
+            eventSeq,
+            paneCursors,
             env: envInfo,
             config: wsConfig,
             panes,
@@ -304,6 +417,8 @@ export async function startAcDaemonServer(options = {}) {
         const body = await readJsonBody(req);
         const result = await ptyManager.pollUpdates({
           sinceSeq: Number(body.sinceSeq) || 0,
+          paneCursors: body.paneCursors && typeof body.paneCursors === 'object' ? body.paneCursors : null,
+          eventSeq: body.eventSeq !== undefined ? Number(body.eventSeq) : null,
           paneIds: Array.isArray(body.paneIds) ? body.paneIds : null,
           maxWaitMs: Math.min(8000, Math.max(0, Number(body.maxWaitMs ?? 3000))),
         });
@@ -403,18 +518,6 @@ export async function startAcDaemonServer(options = {}) {
         return;
       }
 
-      // --- Non-Invasive Hook Ingestion (Claude Code / Codex) ---
-      if (req.method === 'POST' && (pathname === '/api/hooks/claude' || pathname === '/api/hooks/codex')) {
-        const agent = pathname.endsWith('/codex') ? 'codex' : 'claude';
-        const paneId = urlObj.searchParams.get('paneId') || '';
-        const eventName = urlObj.searchParams.get('event') || '';
-        const payload = await readJsonBody(req);
-        const result = ptyManager.handleHookEvent({ paneId, agent, eventName, payload });
-        // Always return 200 empty JSON object so Claude/Codex hooks never block unnecessarily
-        sendJson(res, 200, result.ok ? {} : {}, cors);
-        return;
-      }
-
       // --- Worktrees & Diff ---
       if (req.method === 'GET' && pathname === '/api/worktrees') {
         const cwd = urlObj.searchParams.get('cwd') || activeWorkspaceCwd;
@@ -446,7 +549,9 @@ export async function startAcDaemonServer(options = {}) {
 
       if (req.method === 'POST' && pathname === '/api/worktrees/apply') {
         const body = await readJsonBody(req);
-        const out = applyWorktreeToMain(body.cwd || activeWorkspaceCwd, body.worktreePath);
+        const out = applyWorktreeToMain(body.cwd || activeWorkspaceCwd, body.worktreePath, {
+          overwriteUntracked: Boolean(body.overwriteUntracked),
+        });
         sendJson(res, 200, { ok: true, ...out }, cors);
         return;
       }
@@ -561,7 +666,9 @@ export async function startAcDaemonServer(options = {}) {
       socket.destroy();
       return;
     }
-    const auth = verifyAuth(req, urlObj);
+    const wsTokenParam = urlObj.searchParams.get('wsToken') || '';
+    const wsScopedOk = constantTimeEquals(wsTokenParam, wsStreamToken);
+    const auth = wsScopedOk ? { ok: true, kind: 'ws-stream' } : verifyAuth(req, urlObj);
     if (!auth.ok) {
       socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
       socket.destroy();
@@ -569,17 +676,61 @@ export async function startAcDaemonServer(options = {}) {
     }
     const ws = upgradeWebSocket(req, socket, head);
     if (!ws) return;
+    const isReadOnlyStream = auth.kind === 'ws-stream';
     wsClients.add(ws);
+
+    const sinceSeqParam = Number(urlObj.searchParams.get('sinceSeq'));
+    const hasSinceSeq = Number.isFinite(sinceSeqParam) && sinceSeqParam >= 0 && urlObj.searchParams.has('sinceSeq');
+    let parsedPaneCursors = null;
+    if (urlObj.searchParams.has('paneCursors')) {
+      try {
+        const obj = JSON.parse(urlObj.searchParams.get('paneCursors') || '{}');
+        if (obj && typeof obj === 'object' && !Array.isArray(obj)) parsedPaneCursors = obj;
+      } catch {}
+    }
+    const eventSeqParam = urlObj.searchParams.has('eventSeq') ? Number(urlObj.searchParams.get('eventSeq')) : null;
 
     ws.sendJson({
       type: 'hello',
-      seq: ptyManager.globalSeq,
+      readOnly: isReadOnlyStream,
       panes: ptyManager.listPanes(),
     });
+
+    // Atomic per-pane gap-free replay: frames carry `replaying: true` without advancing client
+    // cursors until `replay_complete` commits per-pane cursors & eventSeq at the very end!
+    if (hasSinceSeq || parsedPaneCursors) {
+      const replay = ptyManager.getReplaySince(hasSinceSeq ? sinceSeqParam : 0, null, {
+        paneCursors: parsedPaneCursors,
+        eventSeq: eventSeqParam,
+      });
+      for (const [, snap] of Object.entries(replay.resyncSnapshots || {})) {
+        ws.sendJson({ type: 'snapshot', replaying: true, ...snap });
+      }
+      for (const [paneId, dataB64] of Object.entries(replay.chunksByPane || {})) {
+        if (dataB64) {
+          ws.sendJson({ type: 'pty_data', replaying: true, paneId, dataB64 });
+        }
+      }
+      for (const ev of replay.events || []) {
+        ws.sendJson({ type: 'ac_event', replaying: true, event: ev, panes: ptyManager.listPanes() });
+      }
+      ws.sendJson({
+        type: 'replay_complete',
+        seq: replay.nextSeq,
+        paneCursors: replay.nextPaneCursors,
+        eventSeq: replay.nextEventSeq,
+      });
+    }
 
     ws.on('message', (raw) => {
       try {
         const msg = JSON.parse(typeof raw === 'string' ? raw : raw.toString('utf8'));
+        // Scoped wsToken is strictly read-only stream; input/resize require master daemonToken
+        // (Global MCP App writes via host-authenticated ac_pty_write / ac_pty_resize MCP tools!)
+        if ((msg.type === 'input' || msg.type === 'resize') && isReadOnlyStream) {
+          ws.sendJson({ type: 'error', code: 'read_only_stream', message: 'Scoped wsToken is read-only; use authenticated MCP write tools.' });
+          return;
+        }
         if (msg.type === 'input' && msg.paneId) {
           ptyManager.writeRawInput(msg.paneId, msg.dataB64 ?? msg.data ?? '', {
             isHuman: msg.isHuman !== false,
@@ -603,10 +754,11 @@ export async function startAcDaemonServer(options = {}) {
     });
   });
 
-  // Persist daemon discovery metadata (0600) so MCP server & hooks share this exact live daemon
+  // Persist daemon discovery metadata (0600) after singleton lock succeeded
   if (!options.skipDiscoveryWrite) {
     writeDaemonInfo(
       {
+        protocolVersion: DAEMON_PROTOCOL_VERSION,
         pid: process.pid,
         port: actualPort,
         daemonToken,
@@ -622,6 +774,20 @@ export async function startAcDaemonServer(options = {}) {
     process.stdout.write(`${JSON.stringify({ web_port: actualPort })}\n`);
   }
 
+  const releaseInstanceLock = () => {
+    if (kernelLock) {
+      const { lockServer, sockPath } = kernelLock;
+      kernelLock = null;
+      try {
+        lockServer.close();
+      } catch {}
+      try {
+        fs.unlinkSync(sockPath);
+      } catch {}
+    }
+  };
+  process.once('exit', releaseInstanceLock);
+
   const close = () =>
     new Promise((resolve) => {
       for (const ws of wsClients) {
@@ -631,6 +797,7 @@ export async function startAcDaemonServer(options = {}) {
       }
       wsClients.clear();
       ptyManager.shutdownAll();
+      releaseInstanceLock();
       if (typeof server.closeAllConnections === 'function') {
         server.closeAllConnections();
       }
