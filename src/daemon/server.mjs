@@ -626,13 +626,18 @@ export async function startAcDaemonServer(options = {}) {
           return;
         }
         if (action === 'inject' && req.method === 'POST') {
-          const resObj = ptyManager.injectPrompt(paneId, body.prompt || body.text || '', {
-            stageOnly: Boolean(body.stageOnly),
-            submit: body.submit !== false,
-            force: Boolean(body.force),
-            handoffPrefix: body.handoffPrefix || 'handoff',
-          });
-          sendJson(res, 200, { ok: true, ...resObj }, cors);
+          try {
+            const resObj = ptyManager.injectPrompt(paneId, body.prompt || body.text || '', {
+              stageOnly: Boolean(body.stageOnly),
+              submit: body.submit !== false,
+              force: Boolean(body.force),
+              handoffPrefix: body.handoffPrefix || 'handoff',
+              skills: Array.isArray(body.skills) ? body.skills : [],
+            });
+            sendJson(res, 200, { ok: true, ...resObj }, cors);
+          } catch (err) {
+            sendJson(res, 400, { ok: false, error: err?.message || String(err) }, cors);
+          }
           return;
         }
         if (action === 'resize' && req.method === 'POST') {

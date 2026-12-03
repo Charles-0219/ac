@@ -156,12 +156,29 @@ test('MCP server full JSON-RPC handshake, ui:// resource, ac_setup, ac_adversari
     assert.equal(badWt.result.isError, true);
     assert.equal(badWt.result.structuredContent.notGitRepo, true);
 
-    // Test ac_rescue spark model alias mapping
+    // Test ac_rescue spark model alias mapping + pinned workspace skill handoff
+    const demoSkillDir = path.join(repoDir, '.agents', 'skills', 'demo-style');
+    fs.mkdirSync(demoSkillDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(demoSkillDir, 'SKILL.md'),
+      '---\nname: demo-style\ndescription: Demo coding style skill\n---\n\n# Demo Style\nKeep exports pure.\n',
+      'utf8',
+    );
     const rescue = await rpc('tools/call', {
       name: 'ac_rescue',
-      arguments: { cwd: repoDir, agent: 'codex', task: 'check hello.js', model: 'spark', sandbox: 'read-only' },
+      arguments: {
+        cwd: repoDir,
+        agent: 'codex',
+        task: 'check hello.js',
+        model: 'spark',
+        sandbox: 'read-only',
+        skills: ['demo-style'],
+      },
     });
     assert.match(rescue.result.structuredContent.output, /gpt-5\.3-codex-spark/);
+    assert.equal(rescue.result.structuredContent.pinnedSkills.length, 1);
+    assert.equal(rescue.result.structuredContent.pinnedSkills[0].qualifiedName, 'workspace/demo-style');
+    assert.ok(fs.existsSync(rescue.result.structuredContent.pinnedSkills[0].stagedSkillPath));
   } finally {
     // Shut down any auto-spawned test daemon
     try {

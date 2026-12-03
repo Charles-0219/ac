@@ -18,7 +18,7 @@ AC provides two live MCP App entrypoints (`AC Workbench`) backed by the **exact 
 1. Call `ac_open_panel` (pass `cwd` for the current workspace and `autoSpawnPair: true` if the user wants Claude Code + Codex started immediately). Calling `ac_open_panel` opens or focuses **AC Workbench** in the Right Aux Pane automatically.
 2. To manage live panes programmatically:
    - Spawn: `ac_pane_spawn(agent="claude"|"codex"|"shell", role="writer"|"reviewer", sandbox="workspace-write"|"read-only")`
-   - Inject task safely (respects human takeover lock): `ac_pane_send(paneId, prompt, stageOnly?)`
+   - Inject task safely (respects human takeover lock; supports optional pinned `skills: ["demolab/gemini-frontend-design"]`): `ac_pane_send(paneId, prompt, skills?, stageOnly?)`
    - Wait reactively (never poll): `ac_wait_event(paneIds, timeoutMs)`
    - Inspect clean VT screen + JSONL last output: `ac_pane_read(paneId)`
    - Hide (keep PTY alive) or close: `ac_pane_close(paneId, keepHidden)`

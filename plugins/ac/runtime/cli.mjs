@@ -24,6 +24,7 @@ import {
   runCodexExec,
   runCodexReview,
 } from './lib/runners.mjs';
+import { attachPinnedSkillsToPrompt } from './lib/skills.mjs';
 import {
   loadWorkspaceConfig,
   resolveDataDir,
@@ -120,24 +121,30 @@ async function runWorker(cwd, jobId, dataDir) {
       ok = out.ok;
       exitCode = out.exitCode ?? 0;
     } else if (job.kind === 'rescue') {
+      const attached = attachPinnedSkillsToPrompt(cwd, p.task, Array.isArray(p.skills) ? p.skills : [], {
+        inlineSkillBody: Boolean(p.worktree),
+      });
+      if (attached.pinnedSkills.length > 0) {
+        logLine(`Pinned skills: ${attached.pinnedSkills.map((s) => `${s.qualifiedName}@${s.hash}`).join(', ')}`);
+      }
       if (job.agent === 'claude') {
         const out = await runClaudeHeadless({
           cwd,
-          prompt: p.task,
+          prompt: attached.prompt,
           role: p.sandbox === 'read-only' ? 'reviewer' : 'writer',
           model: p.model || '',
           resumeSessionId: p.fresh ? '' : p.sessionId || (p.resume ? wsCfg.lastClaudeSessionId : ''),
           oauthProtected: wsCfg.oauthProtected,
           onProgress: logLine,
         });
-        resultPayload = { ...out, markdown: out.output };
+        resultPayload = { ...out, pinnedSkills: attached.pinnedSkills, markdown: out.output };
         sessionId = out.sessionId || '';
         ok = out.ok;
         exitCode = out.exitCode;
       } else {
         const out = await runCodexExec({
           cwd,
-          prompt: p.task,
+          prompt: attached.prompt,
           sandbox: p.sandbox || 'workspace-write',
           approveForMe: p.sandbox !== 'read-only',
           model: p.model || '',
@@ -149,7 +156,7 @@ async function runWorker(cwd, jobId, dataDir) {
           role: p.sandbox === 'read-only' ? 'reviewer' : 'writer',
           onProgress: logLine,
         });
-        resultPayload = { ...out, markdown: out.output };
+        resultPayload = { ...out, pinnedSkills: attached.pinnedSkills, markdown: out.output };
         sessionId = out.sessionId || '';
         ok = out.ok;
         exitCode = out.exitCode;
@@ -165,6 +172,7 @@ async function runWorker(cwd, jobId, dataDir) {
         model: p.model || '',
         effort: p.effort || '',
         useWorktree: Boolean(p.useWorktree),
+        skills: Array.isArray(p.skills) ? p.skills : [],
         promptsDir: PROMPTS_DIR,
         schemasDir: SCHEMAS_DIR,
         dataDir,

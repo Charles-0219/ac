@@ -186,9 +186,11 @@ export async function runCodexExec({
     if (resumeLast && !resumeSessionId) args.push('--last');
   } else {
     args.push('-C', path.resolve(cwd));
-    args.push('-s', sandbox);
     if (approveForMe && sandbox === 'workspace-write') {
+      // `--approve-for-me` implies workspace-write and conflicts with `-s`/`--sandbox` in Codex CLI >=0.173
       args.push('--approve-for-me');
+    } else {
+      args.push('-s', sandbox);
     }
   }
 

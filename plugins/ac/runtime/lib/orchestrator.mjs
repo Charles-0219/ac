@@ -14,6 +14,11 @@ import {
   runCodexExec,
 } from './runners.mjs';
 import {
+  buildSkillHandoffSection,
+  resolveSkills,
+  stagePinnedSkills,
+} from './skills.mjs';
+import {
   atomicWriteJson,
   getTasksDir,
   loadWorkspaceConfig,
@@ -97,6 +102,7 @@ export function createOrchestrationTask(cwd, { goal, spec = '', strategy = '', m
     previousBlockingSignatures: [],
     rounds: [],
     worktrees: [],
+    pinnedSkills: [],
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
@@ -138,6 +144,8 @@ export async function runAutoOrchestration({
   model = '',
   effort = '',
   useWorktree = false,
+  skills = [],
+  skillOptions = {},
   promptsDir,
   schemasDir,
   dataDir,
@@ -147,6 +155,11 @@ export async function runAutoOrchestration({
   const wsCfg = loadWorkspaceConfig(cwd, dataDir);
   const effectiveRounds = Math.max(1, Math.min(5, Number(maxRounds ?? wsCfg.maxAutoRounds ?? 4)));
   const oauthProtected = wsCfg.oauthProtected;
+
+  // Resolve requested skills once up front (fail fast before mutating worktrees or launching agents)
+  const resolvedSkills = Array.isArray(skills) && skills.length > 0
+    ? resolveSkills(cwd, skills, skillOptions)
+    : [];
 
   const { taskDir, state, specText } = createOrchestrationTask(cwd, {
     goal,
@@ -171,6 +184,7 @@ export async function runAutoOrchestration({
       model,
       effort,
       oauthProtected,
+      resolvedSkills,
       promptsDir,
       emitStage,
       runners,
@@ -186,6 +200,21 @@ export async function runAutoOrchestration({
     createdWt = createIsolatedWorktree(cwd, { agent: writer, slug: state.taskId, carryDirty: true });
     workCwd = createdWt.worktreePath;
     state.worktrees.push(createdWt);
+    saveOrchestrationState(taskDir, state);
+  }
+
+  // Stage pinned skill snapshots inside workCwd (guaranteed readable inside worktree/sandbox!)
+  const pinnedSkills = resolvedSkills.length > 0 ? stagePinnedSkills(workCwd, resolvedSkills) : [];
+  if (pinnedSkills.length > 0) {
+    state.pinnedSkills = pinnedSkills.map((s) => ({
+      name: s.name,
+      qualifiedName: s.qualifiedName,
+      hash: s.hash,
+      bytes: s.bytes,
+      stagedSkillPath: s.stagedSkillPath,
+      sourcePath: s.sourcePath,
+      advisories: s.advisories,
+    }));
     saveOrchestrationState(taskDir, state);
   }
 
@@ -237,10 +266,14 @@ export async function runAutoOrchestration({
     })
   );
 
+  const skillBlockFull = buildSkillHandoffSection(pinnedSkills);
+  const skillBlockCompact = buildSkillHandoffSection(pinnedSkills, { compact: true });
+
   let writerPrompt = [
     `You are the ${writer.toUpperCase()} implementation engineer in an AC 3-way high-autonomy pipeline.`,
     `Task ID: ${state.taskId}`,
     createdWt ? `Worktree rule: Do NOT run git stash; use edits or WIP commits only.` : '',
+    skillBlockFull ? `\n${skillBlockFull}` : '',
     '',
     specText,
     '',
@@ -350,11 +383,14 @@ export async function runAutoOrchestration({
     writerPrompt = [
       `Round ${round + 1}/${state.maxRounds} automated repair pass.`,
       `Independent ${reviewer.toUpperCase()} adversarial review found blocking issues documented in: ${fixFile}`,
+      skillBlockCompact ? `\n${skillBlockCompact}` : '',
       '',
       reviewMd,
       '',
       'Fix every critical/high finding cleanly, add/update regression tests, and verify tests pass.',
-    ].join('\n');
+    ]
+      .filter(Boolean)
+      .join('\n');
   }
 
   return {
@@ -367,6 +403,7 @@ export async function runAutoOrchestration({
     maxRounds: state.maxRounds,
     haltedReason,
     worktree: createdWt,
+    pinnedSkills,
     finalReview,
     state,
   };
@@ -386,6 +423,7 @@ async function runDualWorktreeRace({
   model,
   effort,
   oauthProtected,
+  resolvedSkills = [],
   promptsDir,
   emitStage,
   runners = {},
@@ -394,21 +432,44 @@ async function runDualWorktreeRace({
   const wtClaude = createIsolatedWorktree(cwd, { agent: 'claude', slug: `${state.taskId}-a`, carryDirty: true });
   const wtCodex = createIsolatedWorktree(cwd, { agent: 'codex', slug: `${state.taskId}-b`, carryDirty: true });
   state.worktrees = [wtClaude, wtCodex];
+
+  // Stage identical content-addressed pinned skill snapshots into BOTH isolated worktrees
+  const pinnedClaude = resolvedSkills.length > 0 ? stagePinnedSkills(wtClaude.worktreePath, resolvedSkills) : [];
+  const pinnedCodex = resolvedSkills.length > 0 ? stagePinnedSkills(wtCodex.worktreePath, resolvedSkills) : [];
+  if (pinnedClaude.length > 0) {
+    state.pinnedSkills = pinnedClaude.map((s) => ({
+      name: s.name,
+      qualifiedName: s.qualifiedName,
+      hash: s.hash,
+      bytes: s.bytes,
+      sourcePath: s.sourcePath,
+      advisories: s.advisories,
+    }));
+  }
   saveOrchestrationState(taskDir, state);
 
   emitStage('race_impl', { worktrees: [wtClaude.worktreePath, wtCodex.worktreePath] });
 
-  const racePrompt = [
-    'You are competing in an AC Dual-Worktree Race. Implement the specification below cleanly and run tests.',
-    'Worktree rule: Do NOT use `git stash`; keep changes in working tree or WIP commits.',
-    '',
-    specText,
-  ].join('\n');
+  const buildRacePrompt = (pinned) => {
+    const skillBlock = buildSkillHandoffSection(pinned);
+    return [
+      'You are competing in an AC Dual-Worktree Race. Implement the specification below cleanly and run tests.',
+      'Worktree rule: Do NOT use `git stash`; keep changes in working tree or WIP commits.',
+      skillBlock ? `\n${skillBlock}` : '',
+      '',
+      specText,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  };
+
+  const claudeRacePrompt = buildRacePrompt(pinnedClaude);
+  const codexRacePrompt = buildRacePrompt(pinnedCodex);
 
   const runClaude = runners.runClaudeRace || (() =>
     runClaudeHeadless({
       cwd: wtClaude.worktreePath,
-      prompt: racePrompt,
+      prompt: claudeRacePrompt,
       role: 'writer',
       permissionMode: 'acceptEdits',
       model,
@@ -418,7 +479,7 @@ async function runDualWorktreeRace({
   const runCodex = runners.runCodexRace || (() =>
     runCodexExec({
       cwd: wtCodex.worktreePath,
-      prompt: racePrompt,
+      prompt: codexRacePrompt,
       sandbox: 'workspace-write',
       approveForMe: true,
       model,
@@ -427,7 +488,10 @@ async function runDualWorktreeRace({
       role: 'writer',
     }));
 
-  const [resClaude, resCodex] = await Promise.all([runClaude(), runCodex()]);
+  const [resClaude, resCodex] = await Promise.all([
+    runClaude({ prompt: claudeRacePrompt, cwd: wtClaude.worktreePath, pinnedSkills: pinnedClaude }),
+    runCodex({ prompt: codexRacePrompt, cwd: wtCodex.worktreePath, pinnedSkills: pinnedCodex }),
+  ]);
 
   emitStage('race_judge');
   const diffClaude = collectReviewContext(wtClaude.worktreePath, { scope: 'uncommitted' });
@@ -484,6 +548,7 @@ async function runDualWorktreeRace({
         branch: wtClaude.branch,
         changedFiles: diffClaude.changedFiles,
         stat: diffClaude.stat,
+        pinnedSkills: pinnedClaude,
         outputPreview: String(resClaude.output || '').slice(0, 1200),
       },
       codex: {
@@ -492,9 +557,11 @@ async function runDualWorktreeRace({
         branch: wtCodex.branch,
         changedFiles: diffCodex.changedFiles,
         stat: diffCodex.stat,
+        pinnedSkills: pinnedCodex,
         outputPreview: String(resCodex.output || '').slice(0, 1200),
       },
     },
+    pinnedSkills: pinnedClaude,
     judgeSummary,
     state,
   };

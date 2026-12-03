@@ -16,6 +16,6 @@ Hands a focused investigation or implementation task to **Codex** (default) or *
 2. Handle continuation flags cleanly:
    - Continuing prior work -> `resume: true` (or explicit `sessionId`).
    - Fresh unrelated task -> `fresh: true`.
-3. Honor model/effort overrides (`spark` maps to `gpt-5.3-codex-spark`); leave unset to inherit local CLI defaults.
+3. Honor model/effort overrides (`spark` maps to `gpt-5.3-codex-spark`) and optional `skills: ["..."]` pinned Skill snapshots; leave model/effort unset to inherit local CLI defaults.
 4. For open-ended or long tasks, pass `background: true` and give the user the `jobId` + `ac_job_status` / `ac_job_result` instructions.
 5. Call `ac_rescue` and return its findings, changed files, and `codex resume <id>` / `claude --resume <id>` handle cleanly.

@@ -43,6 +43,11 @@ import {
   runCodexReview,
 } from './lib/runners.mjs';
 import {
+  attachPinnedSkillsToPrompt,
+  discoverSkills,
+  resolveSkills,
+} from './lib/skills.mjs';
+import {
   isInternalPluginPath,
   loadWorkspaceConfig,
   readLastWorkspaceCwd,
@@ -217,6 +222,11 @@ const TOOLS = [
         focus: { type: 'string', description: 'Optional adversarial review focus area.' },
         maxRounds: { type: 'integer', minimum: 1, maximum: 5, description: 'Max auto-repair rounds (default: workspace maxAutoRounds, 4).' },
         useWorktree: { type: 'boolean', description: 'Run writer inside an isolated dirty-carrying Git worktree.' },
+        skills: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional Skill names or qualified names (e.g. ["demolab/gemini-frontend-design"]) pinned as snapshots for the implementer.',
+        },
         model: { type: 'string' },
         effort: { type: 'string', enum: ['low', 'medium', 'high', 'xhigh'] },
         background: { type: 'boolean', description: 'Run asynchronously as a tracked background job.' },
@@ -275,6 +285,11 @@ const TOOLS = [
         task: { type: 'string' },
         sandbox: { type: 'string', enum: ['workspace-write', 'read-only'] },
         worktree: { type: 'boolean' },
+        skills: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional Skill names or qualified names (e.g. ["demolab/gemini-frontend-design"]) pinned as snapshots for this task.',
+        },
         resume: { type: 'boolean' },
         sessionId: { type: 'string' },
         fresh: { type: 'boolean' },
@@ -315,6 +330,11 @@ const TOOLS = [
       properties: {
         paneId: { type: 'string' },
         prompt: { type: 'string' },
+        skills: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional Skill names or qualified names (e.g. ["demolab/gemini-frontend-design"]) pinned into `.ac/handoffs/skills/` for this turn.',
+        },
         stageOnly: { type: 'boolean', description: 'Paste into TUI composer without pressing Enter.' },
         force: { type: 'boolean', description: 'Bypass draft-safety queue (use sparingly).' },
       },
@@ -576,6 +596,8 @@ async function executeTool(name, args = {}) {
     const env = detectEnvironment();
     const probed = await probeRunningDaemon(DATA_DIR);
     const daemon = probed && !probed.legacy ? probed : null;
+    const discoveredSkills = discoverSkills(cwd);
+    const skillNamespaces = Array.from(new Set(discoveredSkills.map((s) => s.namespace)));
     const report = {
       ok: true,
       cwd,
@@ -583,6 +605,12 @@ async function executeTool(name, args = {}) {
       config,
       daemonRunning: Boolean(daemon),
       daemonPort: daemon?.port || null,
+      skills: discoveredSkills.map((s) => ({
+        name: s.name,
+        qualifiedName: s.qualifiedName,
+        scope: s.scope,
+        bytes: s.bytes,
+      })),
     };
     const summary = [
       `## AC Environment & Configuration`,
@@ -592,6 +620,7 @@ async function executeTool(name, args = {}) {
       `- **OAuth Subscription Protection**: ${config.oauthProtected ? 'ENABLED (strips stray API keys)' : 'DISABLED (inherits shell API keys)'}`,
       `- **Stop Review Gate**: ${config.reviewGateEnabled ? 'ENABLED' : 'DISABLED (default)'}`,
       `- **Max Auto-Repair Rounds**: ${config.maxAutoRounds}`,
+      `- **Shareable Skills Discovered**: ${discoveredSkills.length}${skillNamespaces.length > 0 ? ` (${skillNamespaces.slice(0, 6).join(', ')}${skillNamespaces.length > 6 ? ', ...' : ''})` : ''}`,
       `- **Persistent Daemon**: ${daemon ? `Running on 127.0.0.1:${daemon.port} (PID ${daemon.pid})` : 'Will auto-start on demand'}`,
     ].join('\n');
     return textResult(summary, report);
@@ -599,6 +628,14 @@ async function executeTool(name, args = {}) {
 
   if (name === 'ac_orchestrate') {
     const strategy = args.strategy === 'auto' ? '' : args.strategy || '';
+    const requestedSkills = Array.isArray(args.skills) ? args.skills : [];
+    if (requestedSkills.length > 0) {
+      try {
+        resolveSkills(cwd, requestedSkills);
+      } catch (err) {
+        return textResult(err?.message || String(err), { ok: false, error: err?.message || String(err) }, true);
+      }
+    }
     if (args.background) {
       const routed = chooseDynamicStrategy(args.goal, { explicitStrategy: strategy });
       const job = createJobRecord(
@@ -607,13 +644,13 @@ async function executeTool(name, args = {}) {
           kind: 'orchestrate',
           agent: 'multi',
           summary: `[${routed.strategy}] ${String(args.goal).slice(0, 120)}`,
-          params: { ...args, strategy: routed.strategy },
+          params: { ...args, strategy: routed.strategy, skills: requestedSkills },
         },
         DATA_DIR,
       );
       const running = spawnBackgroundWorker({ cliScriptPath: CLI_PATH, cwd, jobId: job.jobId, dataDir: DATA_DIR });
       return textResult(
-        `Started background AC orchestration job \`${running.jobId}\` (strategy: \`${routed.strategy}\`). Track with \`ac_job_status\` / \`ac_job_result\`.`,
+        `Started background AC orchestration job \`${running.jobId}\` (strategy: \`${routed.strategy}\`${requestedSkills.length > 0 ? `, skills: ${requestedSkills.join(', ')}` : ''}). Track with \`ac_job_status\` / \`ac_job_result\`.`,
         { ok: true, background: true, job: running },
       );
     }
@@ -628,14 +665,20 @@ async function executeTool(name, args = {}) {
       model: args.model || '',
       effort: args.effort || '',
       useWorktree: Boolean(args.useWorktree),
+      skills: requestedSkills,
       promptsDir: PROMPTS_DIR,
       schemasDir: SCHEMAS_DIR,
       dataDir: DATA_DIR,
     });
+    const skillsLine =
+      Array.isArray(out.pinnedSkills) && out.pinnedSkills.length > 0
+        ? `- **Pinned Skills**: ${out.pinnedSkills.map((s) => `\`${s.qualifiedName}@${s.hash}\` (${(s.bytes / 1024).toFixed(1)} KiB)`).join(', ')}`
+        : '';
     const text = [
       `## AC Orchestration — ${out.status.toUpperCase()}`,
       `- **Task ID**: \`${out.taskId}\``,
       `- **Strategy**: \`${out.strategy}\` (${out.routeReason})`,
+      skillsLine,
       out.roundsCompleted !== undefined ? `- **Rounds**: ${out.roundsCompleted}/${out.maxRounds}` : '',
       out.haltedReason ? `- **Notice**: ${out.haltedReason}` : '',
       out.judgeSummary ? `\n${out.judgeSummary}` : '',
@@ -706,14 +749,35 @@ async function executeTool(name, args = {}) {
 
   if (name === 'ac_rescue') {
     const agent = args.agent || 'codex';
+    const requestedSkills = Array.isArray(args.skills) ? args.skills : [];
+    let effectivePrompt = String(args.task || '');
+    let pinnedSkills = [];
+    if (requestedSkills.length > 0) {
+      try {
+        if (args.background) {
+          resolveSkills(cwd, requestedSkills);
+        } else {
+          const attached = attachPinnedSkillsToPrompt(cwd, effectivePrompt, requestedSkills, {
+            inlineSkillBody: Boolean(args.worktree),
+          });
+          effectivePrompt = attached.prompt;
+          pinnedSkills = attached.pinnedSkills;
+        }
+      } catch (err) {
+        return textResult(err?.message || String(err), { ok: false, error: err?.message || String(err) }, true);
+      }
+    }
     if (args.background) {
       const job = createJobRecord(
         cwd,
-        { kind: 'rescue', agent, summary: String(args.task).slice(0, 140), params: args },
+        { kind: 'rescue', agent, summary: String(args.task).slice(0, 140), params: { ...args, skills: requestedSkills } },
         DATA_DIR,
       );
       const running = spawnBackgroundWorker({ cliScriptPath: CLI_PATH, cwd, jobId: job.jobId, dataDir: DATA_DIR });
-      return textResult(`Started background rescue job \`${running.jobId}\` (${agent}).`, { ok: true, background: true, job: running });
+      return textResult(
+        `Started background rescue job \`${running.jobId}\` (${agent}${requestedSkills.length > 0 ? `, skills: ${requestedSkills.join(', ')}` : ''}).`,
+        { ok: true, background: true, job: running },
+      );
     }
 
     const wsCfg = loadWorkspaceConfig(cwd, DATA_DIR);
@@ -722,7 +786,7 @@ async function executeTool(name, args = {}) {
       const resumeId = args.fresh ? '' : args.sessionId || (args.resume ? wsCfg.lastClaudeSessionId : '');
       out = await runClaudeHeadless({
         cwd,
-        prompt: args.task,
+        prompt: effectivePrompt,
         role: args.sandbox === 'read-only' ? 'reviewer' : 'writer',
         permissionMode: args.sandbox === 'read-only' ? 'plan' : 'acceptEdits',
         model: args.model || '',
@@ -734,7 +798,7 @@ async function executeTool(name, args = {}) {
       const resumeId = args.fresh ? '' : args.sessionId || '';
       out = await runCodexExec({
         cwd,
-        prompt: args.task,
+        prompt: effectivePrompt,
         sandbox: args.sandbox || 'workspace-write',
         approveForMe: args.sandbox !== 'read-only',
         model: args.model || '',
@@ -747,10 +811,15 @@ async function executeTool(name, args = {}) {
       });
       if (out.sessionId) saveWorkspaceConfig(cwd, { lastCodexSessionId: out.sessionId }, DATA_DIR);
     }
+    if (pinnedSkills.length > 0) out.pinnedSkills = pinnedSkills;
+    const skillNote =
+      pinnedSkills.length > 0
+        ? `\n\nPinned skills: ${pinnedSkills.map((s) => `\`${s.qualifiedName}@${s.hash}\` (${(s.bytes / 1024).toFixed(1)} KiB)`).join(', ')}`
+        : '';
     const resumeHint = out.sessionId
       ? `\n\n---\nResume directly: \`${agent === 'codex' ? `codex resume ${out.sessionId}` : `claude --resume ${out.sessionId}`}\``
       : '';
-    return textResult(`${out.output || out.stderr || '(no output)'}${resumeHint}`, out, !out.ok);
+    return textResult(`${out.output || out.stderr || '(no output)'}${skillNote}${resumeHint}`, out, !out.ok);
   }
 
   // --- Live Pane Controls ---
@@ -775,14 +844,27 @@ async function executeTool(name, args = {}) {
       dataDir: DATA_DIR,
       method: 'POST',
       pathname: `/api/panes/${encodeURIComponent(args.paneId)}/inject`,
-      body: { prompt: args.prompt, stageOnly: Boolean(args.stageOnly), force: Boolean(args.force) },
+      body: {
+        prompt: args.prompt,
+        stageOnly: Boolean(args.stageOnly),
+        force: Boolean(args.force),
+        skills: Array.isArray(args.skills) ? args.skills : [],
+      },
     });
+    if (res.status >= 400) {
+      return textResult(res.data?.error || `Failed to inject prompt into \`${args.paneId}\`.`, res.data, true);
+    }
+    const pinned = Array.isArray(res.data?.pinnedSkills) ? res.data.pinnedSkills : [];
+    const skillInfo =
+      pinned.length > 0
+        ? ` [pinned skills: ${pinned.map((s) => `${s.qualifiedName}@${s.hash} (${(s.bytes / 1024).toFixed(1)} KiB)`).join(', ')}]`
+        : '';
     return textResult(
       res.data?.queued
-        ? `Queued prompt for \`${args.paneId}\` (${res.data.reason}).`
-        : `Injected prompt into live pane \`${args.paneId}\`${res.data?.handoffFile ? ` via ${res.data.handoffFile}` : ''}.`,
+        ? `Queued prompt for \`${args.paneId}\` (${res.data.reason})${skillInfo}.`
+        : `Injected prompt into live pane \`${args.paneId}\`${res.data?.handoffFile ? ` via ${res.data.handoffFile}` : ''}${skillInfo}.`,
       res.data,
-      res.status >= 400,
+      false,
     );
   }
 
@@ -816,7 +898,8 @@ async function executeTool(name, args = {}) {
   }
 
   if (name === 'ac_wait_event') {
-    const timeoutMs = Number(args.timeoutMs) || 120_000;
+    // Cap below MCP client 180s transport deadline so callers always get a clean structured timeout response
+    const timeoutMs = Math.min(150_000, Math.max(1000, Number(args.timeoutMs) || 120_000));
     const res = await callDaemon({
       pluginRoot: PLUGIN_ROOT,
       dataDir: DATA_DIR,

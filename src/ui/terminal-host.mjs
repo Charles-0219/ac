@@ -2,6 +2,7 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebLinksAddon } from '@xterm/addon-web-links';
+import { WebglAddon } from '@xterm/addon-webgl';
 
 /**
  * Hardened xterm.js terminal host tailored for Antigravity iframes, macOS CJK IME,
@@ -18,13 +19,17 @@ export class AcTerminalHost {
     this.lastCols = 0;
     this.lastRows = 0;
     this.resizeTimer = null;
+    this.webglAddon = null;
 
     this.term = new Terminal({
       allowProposedApi: true,
       cursorBlink: true,
       cursorStyle: 'block',
-      fontSize: 12.5,
-      lineHeight: 1.24,
+      fontSize: 13,
+      lineHeight: 1.08,
+      letterSpacing: 0,
+      customGlyphs: true,
+      rescaleOverlappingGlyphs: true,
       fontFamily: '"JetBrains Mono", "SF Mono", Menlo, Monaco, "Cascadia Mono", "PingFang SC", "Hiragino Sans GB", monospace',
       scrollback: 3000,
       macOptionIsMeta: true,
@@ -41,6 +46,7 @@ export class AcTerminalHost {
     this.term.unicode.activeVersion = '11';
 
     this.term.open(containerEl);
+    this._attachWebglRenderer();
     this._installKeyAndImeGuards();
     this._installPasteHandler();
 
@@ -58,6 +64,25 @@ export class AcTerminalHost {
     this.scheduleFit(true);
   }
 
+  _attachWebglRenderer() {
+    try {
+      const webgl = new WebglAddon();
+      webgl.onContextLoss(() => {
+        if (this.webglAddon === webgl) {
+          this.webglAddon = null;
+        }
+        try {
+          webgl.dispose();
+        } catch {}
+      });
+      this.term.loadAddon(webgl);
+      this.webglAddon = webgl;
+    } catch {
+      // Gracefully fall back to DOM renderer when WebGL2 is unavailable
+      this.webglAddon = null;
+    }
+  }
+
   _resolveTheme() {
     const isLight =
       document.documentElement.classList.contains('light') ||
@@ -68,6 +93,22 @@ export class AcTerminalHost {
         foreground: '#1b1f23',
         cursor: '#0969da',
         selectionBackground: 'rgba(9, 105, 218, 0.22)',
+        black: '#24292f',
+        red: '#cf222e',
+        green: '#116329',
+        yellow: '#4d2d00',
+        blue: '#0969da',
+        magenta: '#8250df',
+        cyan: '#1b7c83',
+        white: '#6e7781',
+        brightBlack: '#57606a',
+        brightRed: '#a40e26',
+        brightGreen: '#1a7f37',
+        brightYellow: '#633c01',
+        brightBlue: '#218bff',
+        brightMagenta: '#a475f9',
+        brightCyan: '#3192aa',
+        brightWhite: '#8c959f',
       };
     }
     return {
@@ -75,11 +116,30 @@ export class AcTerminalHost {
       foreground: '#e6edf3',
       cursor: '#58a6ff',
       selectionBackground: 'rgba(88, 166, 255, 0.28)',
+      black: '#111318',
+      red: '#f85149',
+      green: '#3fb950',
+      yellow: '#d29922',
+      blue: '#58a6ff',
+      magenta: '#bc8cff',
+      cyan: '#39c5cf',
+      white: '#b1bac4',
+      brightBlack: '#6e7681',
+      brightRed: '#ff7b72',
+      brightGreen: '#56d364',
+      brightYellow: '#e3b341',
+      brightBlue: '#79c0ff',
+      brightMagenta: '#d2a8ff',
+      brightCyan: '#56d4dd',
+      brightWhite: '#f0f6fc',
     };
   }
 
   refreshTheme() {
     this.term.options.theme = this._resolveTheme();
+    try {
+      this.webglAddon?.clearTextureAtlas?.();
+    } catch {}
   }
 
   _installKeyAndImeGuards() {
@@ -239,6 +299,7 @@ export class AcTerminalHost {
 
   dispose() {
     if (this.resizeTimer) clearTimeout(this.resizeTimer);
+    this.webglAddon = null;
     try {
       this.resizeObserver.disconnect();
     } catch {}

@@ -12,6 +12,11 @@ import {
   resolveModelAlias,
 } from './env-auth.mjs';
 import { getCurrentBranch, isGitRepo } from './git.mjs';
+import {
+  buildSkillHandoffSection,
+  resolveSkills,
+  stagePinnedSkills,
+} from './skills.mjs';
 import { loadWorkspaceConfig, writeHandoffFile } from './state.mjs';
 import {
   readClaudeLastAssistantMessage,
@@ -124,9 +129,12 @@ export class PtyManager extends EventEmitter {
           args.push('resume', resumeSessionId);
         } else {
           const effSandbox = sandbox || (role === 'reviewer' ? 'read-only' : 'workspace-write');
-          args.push('-C', resolvedCwd, '-s', effSandbox);
+          args.push('-C', resolvedCwd);
           if (role === 'writer' && effSandbox === 'workspace-write') {
+            // `--approve-for-me` implies workspace-write and conflicts with `-s`/`--sandbox` in Codex CLI >=0.173
             args.push('--approve-for-me');
+          } else {
+            args.push('-s', effSandbox);
           }
           if (worktree) args.push('--worktree');
         }
@@ -265,6 +273,9 @@ export class PtyManager extends EventEmitter {
       outLineBuf: '',
       lastNotifyTitle: '',
       idleTimer: null,
+      turnActive: false,
+      turnHadOutput: false,
+      turnStartedAt: 0,
     };
 
     this.panes.set(paneId, pane);
@@ -379,16 +390,47 @@ export class PtyManager extends EventEmitter {
       if (pane.status === 'starting' || pane.status === 'idle' || pane.status === 'done') {
         pane.status = 'working';
       }
+      if (pane.turnActive && Date.now() - pane.turnStartedAt >= 200) {
+        pane.turnHadOutput = true;
+      }
       if (pane.idleTimer) clearTimeout(pane.idleTimer);
       pane.idleTimer = setTimeout(() => {
-        if (pane.status === 'working' && Date.now() - pane.lastOutputAt >= 2400) {
+        if (pane.status === 'working' && Date.now() - pane.lastOutputAt >= 2800) {
+          if (pane.turnActive && pane.turnHadOutput && pane.agent !== 'claude') {
+            if (this._isNonHookPaneTurnFinished(pane)) {
+              pane.turnActive = false;
+              pane.turnHadOutput = false;
+              pane.status = 'done';
+              pane.attentionMessage = '';
+              this._recordEvent({
+                type: 'turn_done',
+                paneId: pane.paneId,
+                agent: pane.agent,
+                sessionId: pane.sessionId,
+                source: 'vt_idle',
+              });
+              this._drainPendingQueue(pane);
+            }
+            // If still thinking/running silently, stay 'working' so stall_watchdog remains armed
+            return;
+          }
           pane.status = 'idle';
           this._recordEvent({ type: 'pane_idle', paneId: pane.paneId });
           this._drainPendingQueue(pane);
         }
-      }, 2600);
+      }, 3200);
       if (pane.idleTimer?.unref) pane.idleTimer.unref();
     }
+  }
+
+  _isNonHookPaneTurnFinished(pane) {
+    if (pane.agent === 'shell') return true;
+    if (pane.agent === 'codex') {
+      const { screenText } = this.readCleanScreen(pane.paneId, { maxLines: 14 });
+      if (/esc to interrupt|working\s*\(/i.test(screenText)) return false;
+      return /(?:^|\n)\s*›(?:\s|$)/m.test(screenText);
+    }
+    return true;
   }
 
   _sniffTerminalSignals(pane, utf8Chunk) {
@@ -476,6 +518,8 @@ export class PtyManager extends EventEmitter {
         this._recordEvent({ type: 'notification', paneId, agent, message: pane.attentionMessage, source: 'hook' });
       }
     } else if (ev === 'Stop') {
+      pane.turnActive = false;
+      pane.turnHadOutput = false;
       pane.status = 'done';
       pane.attentionMessage = '';
       if (!pane.lastAssistantMessage && pane.transcriptPath) {
@@ -533,23 +577,38 @@ export class PtyManager extends EventEmitter {
   /**
    * Human-draft-safe programmatic prompt injection into a live TUI.
    * Uses file-pointer handoff for large payloads and Bracketed Paste (\x1b[200~...\x1b[201~).
+   * Optionally resolves and stages pinned Skill snapshots inside the pane's workspace.
    */
-  injectPrompt(paneId, promptText, { stageOnly = false, submit = true, force = false, handoffPrefix = 'handoff' } = {}) {
+  injectPrompt(
+    paneId,
+    promptText,
+    { stageOnly = false, submit = true, force = false, handoffPrefix = 'handoff', skills = [], skillOptions = {} } = {},
+  ) {
     const pane = this.panes.get(paneId);
     if (!pane) throw new Error(`Pane not found: ${paneId}`);
     if (pane.status === 'exited') throw new Error(`Pane has exited: ${paneId}`);
 
+    let pinnedSkills = [];
     let payload = String(promptText || '');
+    if (Array.isArray(skills) && skills.length > 0) {
+      const resolved = resolveSkills(pane.cwd, skills, skillOptions);
+      pinnedSkills = stagePinnedSkills(pane.cwd, resolved);
+      const skillBlock = buildSkillHandoffSection(pinnedSkills);
+      if (skillBlock) {
+        payload = `${skillBlock}\n\n## Task Instructions\n${payload}`;
+      }
+    }
+
     let handoffFile = null;
 
-    if (payload.length > INLINE_PASTE_MAX_CHARS || payload.includes('\n\n')) {
+    if (pinnedSkills.length > 0 || payload.length > INLINE_PASTE_MAX_CHARS || payload.includes('\n\n')) {
       handoffFile = writeHandoffFile(pane.cwd, handoffPrefix, payload);
       payload = `Read and execute the instructions in ${handoffFile}`;
     }
 
     const humanRecentlyTyped = Date.now() - pane.lastHumanInputAt < HUMAN_TYPING_GRACE_MS;
     if (!force && (pane.humanOwned || humanRecentlyTyped || pane.status === 'waiting_approval')) {
-      pane.pendingQueue.push({ payload, stageOnly, submit, handoffFile, queuedAt: Date.now() });
+      pane.pendingQueue.push({ payload, stageOnly, submit, handoffFile, pinnedSkills, queuedAt: Date.now() });
       return {
         queued: true,
         reason: pane.humanOwned
@@ -558,12 +617,13 @@ export class PtyManager extends EventEmitter {
             ? 'Pane is waiting for user approval'
             : 'User typed recently (human-draft-safe lock)',
         handoffFile,
+        pinnedSkills,
         queueLength: pane.pendingQueue.length,
       };
     }
 
     this._deliverBracketedPaste(pane, payload, { stageOnly, submit });
-    return { queued: false, delivered: true, stageOnly, handoffFile };
+    return { queued: false, delivered: true, stageOnly, handoffFile, pinnedSkills };
   }
 
   _deliverBracketedPaste(pane, text, { stageOnly = false, submit = true } = {}) {
@@ -571,6 +631,9 @@ export class PtyManager extends EventEmitter {
     pane.sendControl({ t: 'i', d: Buffer.from(bracketed, 'utf8').toString('base64') });
     if (!stageOnly && submit) {
       pane.status = 'working';
+      pane.turnActive = true;
+      pane.turnHadOutput = false;
+      pane.turnStartedAt = Date.now();
       setTimeout(() => {
         if (pane.status !== 'exited') {
           pane.sendControl({ t: 'i', d: Buffer.from('\r', 'ascii').toString('base64') });

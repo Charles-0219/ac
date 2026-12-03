@@ -52,6 +52,7 @@ async function buildAll() {
     ['src/daemon/lib/transcripts.mjs', 'plugins/ac/runtime/lib/transcripts.mjs'],
     ['src/daemon/lib/runners.mjs', 'plugins/ac/runtime/lib/runners.mjs'],
     ['src/daemon/lib/jobs.mjs', 'plugins/ac/runtime/lib/jobs.mjs'],
+    ['src/daemon/lib/skills.mjs', 'plugins/ac/runtime/lib/skills.mjs'],
     ['src/daemon/lib/orchestrator.mjs', 'plugins/ac/runtime/lib/orchestrator.mjs'],
     ['src/daemon/lib/daemon-client.mjs', 'plugins/ac/runtime/lib/daemon-client.mjs'],
   ];

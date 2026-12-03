@@ -5441,12 +5441,12 @@ var require_addon_serialize = __commonJS({
 });
 
 // src/daemon/server.mjs
-import crypto5 from "node:crypto";
-import fs6 from "node:fs";
+import crypto6 from "node:crypto";
+import fs7 from "node:fs";
 import http from "node:http";
 import net from "node:net";
-import os4 from "node:os";
-import path7 from "node:path";
+import os5 from "node:os";
+import path8 from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/daemon/lib/env-auth.mjs
@@ -6252,14 +6252,432 @@ function isProcessAlive(pid) {
 }
 
 // src/daemon/lib/orchestrator.mjs
+import fs5 from "node:fs";
+import path5 from "node:path";
+
+// src/daemon/lib/skills.mjs
+import crypto3 from "node:crypto";
 import fs4 from "node:fs";
+import os3 from "node:os";
 import path4 from "node:path";
+var VALID_REF_RE = /^[a-zA-Z0-9._-]+(?:\/[a-zA-Z0-9._-]+)?$/;
+var COMPANION_DIRS = ["references", "examples", "resources"];
+var SKIP_DIR_NAMES = /* @__PURE__ */ new Set([".git", "node_modules", "__pycache__", ".DS_Store"]);
+var MAX_SINGLE_FILE_BYTES = 128 * 1024;
+var MAX_SKILL_BUNDLE_BYTES = 256 * 1024;
+var SCOPE_PRIORITY = Object.freeze({
+  workspace: 1,
+  user: 2,
+  plugin: 3,
+  builtin: 4
+});
+function safeRealpath(p) {
+  try {
+    return fs4.realpathSync(p);
+  } catch {
+    return path4.resolve(p);
+  }
+}
+function isSubpath(parentDir, childPath) {
+  const rel = path4.relative(parentDir, childPath);
+  return rel === "" || !rel.startsWith("..") && !path4.isAbsolute(rel);
+}
+function isLikelyTextFile(buf) {
+  const sampleLen = Math.min(buf.length, 4096);
+  for (let i = 0; i < sampleLen; i += 1) {
+    if (buf[i] === 0) return false;
+  }
+  return true;
+}
+function parseSkillFrontmatter(markdown) {
+  const text = String(markdown || "");
+  const match = text.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+  if (!match) return { name: "", description: "" };
+  const lines = match[1].split(/\r?\n/);
+  const result = { name: "", description: "" };
+  let activeKey = "";
+  let blockLines = [];
+  const flushBlock = () => {
+    if (activeKey && blockLines.length > 0) {
+      result[activeKey] = blockLines.join(" ").replace(/\s+/g, " ").trim();
+    }
+    activeKey = "";
+    blockLines = [];
+  };
+  for (const rawLine of lines) {
+    if (activeKey && (/^\s+/.test(rawLine) || rawLine.trim() === "")) {
+      if (rawLine.trim()) blockLines.push(rawLine.trim());
+      continue;
+    }
+    flushBlock();
+    const kv = rawLine.match(/^([a-zA-Z0-9_-]+):\s*(.*)$/);
+    if (!kv) continue;
+    const key = kv[1].toLowerCase();
+    const val = kv[2].trim();
+    if (key !== "name" && key !== "description") continue;
+    if (val === ">" || val === ">-" || val === "|" || val === "|-") {
+      activeKey = key;
+      blockLines = [];
+    } else {
+      result[key] = val.replace(/^['"]|['"]$/g, "").trim();
+    }
+  }
+  flushBlock();
+  return result;
+}
+function loadPluginDisabledMap(homeDir) {
+  const cfgPath = path4.join(homeDir, ".gemini", "config", "config.json");
+  const cfg = readJsonSafe(cfgPath, null);
+  const pluginsCfg = cfg && typeof cfg.plugins === "object" && cfg.plugins ? cfg.plugins : {};
+  const map = /* @__PURE__ */ new Map();
+  for (const [dirName, entry] of Object.entries(pluginsCfg)) {
+    if (entry && typeof entry.enabled === "boolean") {
+      map.set(dirName, entry.enabled);
+    }
+  }
+  return map;
+}
+function getSkillSearchRoots(cwd, options = {}) {
+  if (Array.isArray(options.roots)) {
+    return options.roots.map((r) => ({
+      dir: path4.resolve(r.dir),
+      scope: r.scope || "workspace",
+      namespace: r.namespace || r.scope || "workspace",
+      priority: SCOPE_PRIORITY[r.scope] ?? 2
+    }));
+  }
+  const resolvedCwd = path4.resolve(cwd || process.cwd());
+  const homeDir = options.homeDir ? path4.resolve(options.homeDir) : os3.homedir();
+  const roots = [];
+  for (const rel of [".agents/skills", ".claude/skills"]) {
+    const full = path4.join(resolvedCwd, rel);
+    if (fs4.existsSync(full)) {
+      roots.push({ dir: full, scope: "workspace", namespace: "workspace", priority: SCOPE_PRIORITY.workspace });
+    }
+  }
+  for (const dir of [path4.join(homeDir, ".agents", "skills"), path4.join(homeDir, ".gemini", "config", "skills")]) {
+    if (fs4.existsSync(dir)) {
+      roots.push({ dir, scope: "user", namespace: "user", priority: SCOPE_PRIORITY.user });
+    }
+  }
+  const pluginsDir = path4.join(homeDir, ".gemini", "config", "plugins");
+  if (fs4.existsSync(pluginsDir)) {
+    const enabledOverrides = loadPluginDisabledMap(homeDir);
+    let entries = [];
+    try {
+      entries = fs4.readdirSync(pluginsDir, { withFileTypes: true });
+    } catch {
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+      const pluginDir = path4.join(pluginsDir, entry.name);
+      const pluginJson = readJsonSafe(path4.join(pluginDir, "plugin.json"), null);
+      const explicitEnabled = enabledOverrides.get(entry.name);
+      const isEnabled = explicitEnabled !== void 0 ? explicitEnabled : !(pluginJson && pluginJson.disabled === true);
+      if (!isEnabled) continue;
+      const skillsDir = path4.join(pluginDir, "skills");
+      if (!fs4.existsSync(skillsDir)) continue;
+      const ns = String(pluginJson?.name || entry.name).trim() || entry.name;
+      roots.push({
+        dir: skillsDir,
+        scope: "plugin",
+        namespace: ns,
+        priority: SCOPE_PRIORITY.plugin
+      });
+    }
+  }
+  const builtinDir = path4.join(homeDir, ".gemini", "antigravity", "builtin", "skills");
+  if (fs4.existsSync(builtinDir)) {
+    roots.push({ dir: builtinDir, scope: "builtin", namespace: "builtin", priority: SCOPE_PRIORITY.builtin });
+  }
+  return roots;
+}
+function discoverSkills(cwd, options = {}) {
+  const roots = getSkillSearchRoots(cwd, options);
+  const seenSkillFiles = /* @__PURE__ */ new Set();
+  const discovered = [];
+  for (const root of roots) {
+    let entries = [];
+    try {
+      entries = fs4.readdirSync(root.dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (SKIP_DIR_NAMES.has(entry.name)) continue;
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+      const skillDir = path4.join(root.dir, entry.name);
+      const skillFile = path4.join(skillDir, "SKILL.md");
+      let stat;
+      try {
+        stat = fs4.statSync(skillFile);
+        if (!stat.isFile()) continue;
+      } catch {
+        continue;
+      }
+      const realSkillFile = safeRealpath(skillFile);
+      if (seenSkillFiles.has(realSkillFile)) continue;
+      seenSkillFiles.add(realSkillFile);
+      let content = "";
+      try {
+        content = fs4.readFileSync(skillFile, "utf8");
+      } catch {
+        continue;
+      }
+      const fm = parseSkillFrontmatter(content);
+      const name = fm.name || entry.name;
+      const qualifiedName = `${root.namespace}/${name}`;
+      const hasReferences = COMPANION_DIRS.some((sub) => fs4.existsSync(path4.join(skillDir, sub)));
+      const hasScripts = fs4.existsSync(path4.join(skillDir, "scripts"));
+      discovered.push({
+        name,
+        dirName: entry.name,
+        qualifiedName,
+        namespace: root.namespace,
+        scope: root.scope,
+        priority: root.priority,
+        dir: safeRealpath(skillDir),
+        skillFile: realSkillFile,
+        description: fm.description || "",
+        bytes: Buffer.byteLength(content, "utf8"),
+        hasReferences,
+        hasScripts
+      });
+    }
+  }
+  return discovered.sort((a, b) => a.priority - b.priority || a.qualifiedName.localeCompare(b.qualifiedName));
+}
+function validateSkillRef(ref) {
+  const cleaned = String(ref || "").trim();
+  if (!cleaned) throw new Error("Skill name must not be empty.");
+  if (cleaned.includes("..") || cleaned.includes("\\") || cleaned.includes("\0") || cleaned.startsWith("/") || cleaned.startsWith("~") || cleaned.includes(":") || !VALID_REF_RE.test(cleaned)) {
+    throw new Error(
+      `Invalid skill reference "${cleaned}". Use a skill name (e.g. "gemini-frontend-design") or qualified name (e.g. "demolab/gemini-frontend-design").`
+    );
+  }
+  return cleaned;
+}
+function resolveSkills(cwd, refs = [], options = {}) {
+  const list = Array.isArray(refs) ? refs : [];
+  if (list.length === 0) return [];
+  const allSkills = discoverSkills(cwd, options);
+  const resolved = [];
+  const seenQualified = /* @__PURE__ */ new Set();
+  for (const rawRef of list) {
+    const ref = validateSkillRef(rawRef);
+    const lower = ref.toLowerCase();
+    let match = null;
+    if (lower.includes("/")) {
+      match = allSkills.find((s) => s.qualifiedName.toLowerCase() === lower) || allSkills.find((s) => `${s.namespace}/${s.dirName}`.toLowerCase() === lower) || null;
+      if (!match) {
+        const shortName = lower.split("/")[1];
+        const similar = allSkills.filter((s) => s.name.toLowerCase() === shortName || s.dirName.toLowerCase() === shortName).map((s) => s.qualifiedName);
+        const hint = similar.length > 0 ? ` Did you mean: ${similar.join(", ")}?` : "";
+        throw new Error(`Skill not found: "${ref}".${hint}`);
+      }
+    } else {
+      const candidates = allSkills.filter(
+        (s) => s.name.toLowerCase() === lower || s.dirName.toLowerCase() === lower
+      );
+      if (candidates.length === 0) {
+        const sample = allSkills.slice(0, 8).map((s) => s.qualifiedName).join(", ");
+        throw new Error(
+          `Skill not found: "${ref}".${sample ? ` Available skills include: ${sample}.` : ""}`
+        );
+      }
+      const bestPriority = Math.min(...candidates.map((c) => c.priority));
+      const topTier = candidates.filter((c) => c.priority === bestPriority);
+      if (topTier.length > 1) {
+        const names = topTier.map((c) => c.qualifiedName).join(", ");
+        throw new Error(
+          `Ambiguous skill "${ref}" matched multiple sources (${names}). Specify the full qualified name.`
+        );
+      }
+      match = topTier[0];
+    }
+    if (!seenQualified.has(match.qualifiedName)) {
+      seenQualified.add(match.qualifiedName);
+      resolved.push(match);
+    }
+  }
+  return resolved;
+}
+function inspectSkillAdvisories(skillMeta, skillMarkdown) {
+  const advisories = [];
+  const text = String(skillMarkdown || "");
+  if (/(?:sidecar|customization):\/\//i.test(text)) {
+    advisories.push("References Antigravity host UI links (sidecar:// or customization://) unavailable inside terminal panes.");
+  }
+  if (skillMeta.hasScripts) {
+    advisories.push("Includes a scripts/ directory not copied into the prompt snapshot; follow markdown instructions or run workspace tools directly.");
+  }
+  return advisories;
+}
+function collectCompanionFiles(skillDirReal, maxExtraBytes) {
+  const files = [];
+  const skipped = [];
+  let totalBytes = 0;
+  function walk(absDir, relPrefix) {
+    let entries = [];
+    try {
+      entries = fs4.readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (SKIP_DIR_NAMES.has(entry.name)) continue;
+      const absPath = path4.join(absDir, entry.name);
+      const relPath = path4.posix.join(relPrefix, entry.name);
+      const realPath = safeRealpath(absPath);
+      if (!isSubpath(skillDirReal, realPath)) {
+        skipped.push(`${relPath} (outside skill directory)`);
+        continue;
+      }
+      let st;
+      try {
+        st = fs4.statSync(realPath);
+      } catch {
+        continue;
+      }
+      if (st.isDirectory()) {
+        walk(realPath, relPath);
+      } else if (st.isFile()) {
+        if (st.size > MAX_SINGLE_FILE_BYTES) {
+          skipped.push(`${relPath} (>${Math.round(MAX_SINGLE_FILE_BYTES / 1024)} KiB)`);
+          continue;
+        }
+        if (totalBytes + st.size > maxExtraBytes) {
+          skipped.push(`${relPath} (bundle cap reached)`);
+          continue;
+        }
+        let buf;
+        try {
+          buf = fs4.readFileSync(realPath);
+        } catch {
+          continue;
+        }
+        if (!isLikelyTextFile(buf)) {
+          skipped.push(`${relPath} (binary asset)`);
+          continue;
+        }
+        totalBytes += buf.length;
+        files.push({ relPath, buf });
+      }
+    }
+  }
+  for (const sub of COMPANION_DIRS) {
+    const absSub = path4.join(skillDirReal, sub);
+    if (!fs4.existsSync(absSub)) continue;
+    const realSub = safeRealpath(absSub);
+    if (!isSubpath(skillDirReal, realSub)) continue;
+    walk(realSub, sub);
+  }
+  return { files, skipped };
+}
+function stagePinnedSkills(targetCwd, resolvedSkills = []) {
+  if (!Array.isArray(resolvedSkills) || resolvedSkills.length === 0) return [];
+  const resolvedTarget = path4.resolve(targetCwd || process.cwd());
+  const skillsBaseDir = path4.join(resolvedTarget, ".ac", "handoffs", "skills");
+  fs4.mkdirSync(skillsBaseDir, { recursive: true });
+  const staged = [];
+  for (const skill of resolvedSkills) {
+    const skillMdBuf = fs4.readFileSync(skill.skillFile);
+    const skillMdText = skillMdBuf.toString("utf8");
+    const maxExtraBytes = Math.max(0, MAX_SKILL_BUNDLE_BYTES - skillMdBuf.length);
+    const { files: companionFiles, skipped } = collectCompanionFiles(skill.dir, maxExtraBytes);
+    const hasher = crypto3.createHash("sha256");
+    hasher.update("SKILL.md\0");
+    hasher.update(skillMdBuf);
+    for (const f of companionFiles) {
+      hasher.update(`\0${f.relPath}\0`);
+      hasher.update(f.buf);
+    }
+    const hash = hasher.digest("hex").slice(0, 10);
+    const safeSlug = skill.qualifiedName.replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+    const bundleDir = path4.join(skillsBaseDir, `${safeSlug}-${hash}`);
+    const stagedSkillPath = path4.join(bundleDir, "SKILL.md");
+    const manifestPath = path4.join(bundleDir, "manifest.json");
+    const advisories = inspectSkillAdvisories(skill, skillMdText);
+    if (skipped.length > 0) {
+      advisories.push(`Skipped ${skipped.length} companion file(s) outside text/size cap: ${skipped.slice(0, 3).join(", ")}.`);
+    }
+    const totalBytes = skillMdBuf.length + companionFiles.reduce((acc, f) => acc + f.buf.length, 0);
+    const stagedRelFiles = ["SKILL.md", ...companionFiles.map((f) => f.relPath)];
+    const reused = fs4.existsSync(stagedSkillPath) && fs4.existsSync(manifestPath);
+    if (!reused) {
+      fs4.mkdirSync(bundleDir, { recursive: true });
+      fs4.writeFileSync(stagedSkillPath, skillMdBuf);
+      for (const f of companionFiles) {
+        const dest = path4.join(bundleDir, ...f.relPath.split("/"));
+        fs4.mkdirSync(path4.dirname(dest), { recursive: true });
+        fs4.writeFileSync(dest, f.buf);
+      }
+      atomicWriteJson(
+        manifestPath,
+        {
+          name: skill.name,
+          qualifiedName: skill.qualifiedName,
+          scope: skill.scope,
+          sourcePath: skill.skillFile,
+          hash,
+          bytes: totalBytes,
+          stagedFiles: stagedRelFiles,
+          advisories,
+          pinnedAt: (/* @__PURE__ */ new Date()).toISOString()
+        },
+        384
+      );
+    }
+    staged.push({
+      name: skill.name,
+      qualifiedName: skill.qualifiedName,
+      scope: skill.scope,
+      sourcePath: skill.skillFile,
+      hash,
+      bytes: totalBytes,
+      reused,
+      bundleDir,
+      stagedSkillPath,
+      stagedFiles: stagedRelFiles,
+      advisories
+    });
+  }
+  return staged;
+}
+function buildSkillHandoffSection(stagedSkills = [], { compact = false } = {}) {
+  if (!Array.isArray(stagedSkills) || stagedSkills.length === 0) return "";
+  if (compact) {
+    const refs = stagedSkills.map((s) => `- \`${s.qualifiedName}\` (\`${s.hash}\`): \`${s.stagedSkillPath}\``).join("\n");
+    return `## Pinned Skills (Reuse Existing Snapshots)
+Continue adhering to the pinned skill snapshots staged earlier:
+${refs}`;
+  }
+  const lines = [
+    "## Pinned Skills (Read Before Executing)",
+    "The orchestrator attached the following pinned Skill snapshot(s) inside this workspace.",
+    "Read each `SKILL.md` (and any relative companion files inside its snapshot folder) before making changes.",
+    "If a skill references a host-only tool unavailable in this terminal (such as `generate_image` or a built-in browser tool), follow its documented fallback guidance cleanly.",
+    ""
+  ];
+  for (const s of stagedSkills) {
+    const kb = (s.bytes / 1024).toFixed(1);
+    const extraCount = Math.max(0, s.stagedFiles.length - 1);
+    const extraLabel = extraCount > 0 ? `, +${extraCount} companion file(s)` : "";
+    lines.push(`- **${s.qualifiedName}** (snapshot \`${s.hash}\`, ${kb} KiB${extraLabel}): \`${s.stagedSkillPath}\``);
+    for (const note of s.advisories || []) {
+      lines.push(`  - Note: ${note}`);
+    }
+  }
+  return lines.join("\n");
+}
+
+// src/daemon/lib/orchestrator.mjs
 function listOrchestrationTasks(cwd, { limit = 10 } = {}) {
-  const tasksDir = path4.join(path4.resolve(cwd), ".ac", "tasks");
-  if (!fs4.existsSync(tasksDir)) return [];
+  const tasksDir = path5.join(path5.resolve(cwd), ".ac", "tasks");
+  if (!fs5.existsSync(tasksDir)) return [];
   const items = [];
-  for (const name of fs4.readdirSync(tasksDir)) {
-    const st = readJsonSafe(path4.join(tasksDir, name, "state.json"), null);
+  for (const name of fs5.readdirSync(tasksDir)) {
+    const st = readJsonSafe(path5.join(tasksDir, name, "state.json"), null);
     if (st && st.taskId) items.push(st);
   }
   return items.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, limit);
@@ -6267,22 +6685,22 @@ function listOrchestrationTasks(cwd, { limit = 10 } = {}) {
 
 // src/daemon/lib/pty-manager.mjs
 import { spawn } from "node:child_process";
-import crypto3 from "node:crypto";
+import crypto4 from "node:crypto";
 import EventEmitter from "node:events";
 var import_headless = __toESM(require_xterm_headless(), 1);
 var import_addon_serialize = __toESM(require_addon_serialize(), 1);
-import path6 from "node:path";
+import path7 from "node:path";
 
 // src/daemon/lib/transcripts.mjs
-import fs5 from "node:fs";
-import os3 from "node:os";
-import path5 from "node:path";
+import fs6 from "node:fs";
+import os4 from "node:os";
+import path6 from "node:path";
 function encodeClaudeProjectDir(cwd) {
-  return path5.resolve(cwd).replace(/[\/\\:._ ]/g, "-");
+  return path6.resolve(cwd).replace(/[\/\\:._ ]/g, "-");
 }
 function readJsonlTail(filePath, maxLines = 200) {
   try {
-    const text = fs5.readFileSync(filePath, "utf8");
+    const text = fs6.readFileSync(filePath, "utf8");
     const lines = text.split(/\r?\n/).filter(Boolean);
     const slice = lines.slice(-maxLines);
     const out = [];
@@ -6298,24 +6716,24 @@ function readJsonlTail(filePath, maxLines = 200) {
   }
 }
 function listClaudeSessions(cwd, { limit = 10 } = {}) {
-  const base = path5.join(os3.homedir(), ".claude", "projects");
-  if (!fs5.existsSync(base)) return [];
+  const base = path6.join(os4.homedir(), ".claude", "projects");
+  if (!fs6.existsSync(base)) return [];
   const encoded = encodeClaudeProjectDir(cwd);
-  const exactDir = path5.join(base, encoded);
-  const dirs = fs5.existsSync(exactDir) ? [exactDir] : [];
+  const exactDir = path6.join(base, encoded);
+  const dirs = fs6.existsSync(exactDir) ? [exactDir] : [];
   const sessions = [];
   for (const dir of dirs) {
     let entries = [];
     try {
-      entries = fs5.readdirSync(dir);
+      entries = fs6.readdirSync(dir);
     } catch {
       continue;
     }
     for (const name of entries) {
       if (!name.endsWith(".jsonl")) continue;
-      const full = path5.join(dir, name);
+      const full = path6.join(dir, name);
       try {
-        const st = fs5.statSync(full);
+        const st = fs6.statSync(full);
         sessions.push({
           agent: "claude",
           sessionId: name.replace(/\.jsonl$/, ""),
@@ -6330,7 +6748,7 @@ function listClaudeSessions(cwd, { limit = 10 } = {}) {
   return sessions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, limit);
 }
 function readClaudeLastAssistantMessage(transcriptPath) {
-  if (!transcriptPath || !fs5.existsSync(transcriptPath)) return null;
+  if (!transcriptPath || !fs6.existsSync(transcriptPath)) return null;
   const entries = readJsonlTail(transcriptPath, 250);
   for (let i = entries.length - 1; i >= 0; i -= 1) {
     const entry = entries[i];
@@ -6347,24 +6765,24 @@ function readClaudeLastAssistantMessage(transcriptPath) {
   return null;
 }
 function listCodexSessions({ limit = 10 } = {}) {
-  const base = path5.join(os3.homedir(), ".codex", "sessions");
-  if (!fs5.existsSync(base)) return [];
+  const base = path6.join(os4.homedir(), ".codex", "sessions");
+  if (!fs6.existsSync(base)) return [];
   const found = [];
   function walk(dir, depth = 0) {
     if (depth > 4) return;
     let items = [];
     try {
-      items = fs5.readdirSync(dir, { withFileTypes: true });
+      items = fs6.readdirSync(dir, { withFileTypes: true });
     } catch {
       return;
     }
     for (const item of items) {
-      const full = path5.join(dir, item.name);
+      const full = path6.join(dir, item.name);
       if (item.isDirectory()) {
         walk(full, depth + 1);
       } else if (item.isFile() && item.name.endsWith(".jsonl") && item.name.startsWith("rollout-")) {
         try {
-          const st = fs5.statSync(full);
+          const st = fs6.statSync(full);
           const m = item.name.match(/([0-9a-f]{8}-[0-9a-f-]{27})\.jsonl$/i);
           found.push({
             agent: "codex",
@@ -6382,7 +6800,7 @@ function listCodexSessions({ limit = 10 } = {}) {
   return found.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, limit);
 }
 function readCodexLastAssistantMessage(transcriptPath) {
-  if (!transcriptPath || !fs5.existsSync(transcriptPath)) return null;
+  if (!transcriptPath || !fs6.existsSync(transcriptPath)) return null;
   const entries = readJsonlTail(transcriptPath, 250);
   for (let i = entries.length - 1; i >= 0; i -= 1) {
     const entry = entries[i];
@@ -6407,7 +6825,7 @@ var INLINE_PASTE_MAX_CHARS = 600;
 var PtyManager = class extends EventEmitter {
   constructor({ ptyBridgePath, daemonPort = 0, daemonToken = "", dataDir = "" } = {}) {
     super();
-    this.ptyBridgePath = ptyBridgePath ? path6.resolve(ptyBridgePath) : "";
+    this.ptyBridgePath = ptyBridgePath ? path7.resolve(ptyBridgePath) : "";
     this.daemonPort = daemonPort;
     this.daemonToken = daemonToken;
     this.dataDir = dataDir;
@@ -6462,9 +6880,9 @@ var PtyManager = class extends EventEmitter {
     customCmd = "",
     customArgs = []
   }) {
-    const resolvedCwd = path6.resolve(cwd || process.cwd());
-    const sessionId = resumeSessionId || crypto3.randomUUID();
-    const hookToken = crypto3.randomBytes(24).toString("hex");
+    const resolvedCwd = path7.resolve(cwd || process.cwd());
+    const sessionId = resumeSessionId || crypto4.randomUUID();
+    const hookToken = crypto4.randomBytes(24).toString("hex");
     let cmd = customCmd;
     let args = [...customArgs || []];
     if (!cmd) {
@@ -6498,9 +6916,11 @@ var PtyManager = class extends EventEmitter {
           args.push("resume", resumeSessionId);
         } else {
           const effSandbox = sandbox || (role === "reviewer" ? "read-only" : "workspace-write");
-          args.push("-C", resolvedCwd, "-s", effSandbox);
+          args.push("-C", resolvedCwd);
           if (role === "writer" && effSandbox === "workspace-write") {
             args.push("--approve-for-me");
+          } else {
+            args.push("-s", effSandbox);
           }
           if (worktree) args.push("--worktree");
         }
@@ -6525,13 +6945,13 @@ var PtyManager = class extends EventEmitter {
    * Spawns a new persistent interactive PTY pane (`claude`, `codex`, or `shell`).
    */
   spawnPane(options = {}) {
-    const paneId = options.paneId || `${options.agent || "shell"}-${crypto3.randomBytes(3).toString("hex")}`;
+    const paneId = options.paneId || `${options.agent || "shell"}-${crypto4.randomBytes(3).toString("hex")}`;
     if (this.panes.has(paneId)) {
       const existing = this.panes.get(paneId);
       if (existing.status !== "exited") return this.getPaneSummary(paneId);
       this.panes.delete(paneId);
     }
-    const cwd = path6.resolve(options.cwd || process.cwd());
+    const cwd = path7.resolve(options.cwd || process.cwd());
     const wsCfg = loadWorkspaceConfig(cwd, this.dataDir || void 0);
     const agent = options.agent || "shell";
     const role = options.role || (agent === "codex" && options.sandbox === "read-only" ? "reviewer" : "writer");
@@ -6594,7 +7014,7 @@ var PtyManager = class extends EventEmitter {
       sandbox: options.sandbox || (agent === "codex" ? role === "reviewer" ? "read-only" : "workspace-write" : role === "reviewer" ? "read-only" : "workspace-write"),
       cwd: spec.cwd,
       branch,
-      isWorktree: Boolean(options.isWorktree || spec.cwd.includes(`${path6.sep}.worktrees${path6.sep}`)),
+      isWorktree: Boolean(options.isWorktree || spec.cwd.includes(`${path7.sep}.worktrees${path7.sep}`)),
       oauthProtected,
       sessionId: spec.sessionId,
       hookToken: spec.hookToken,
@@ -6622,7 +7042,10 @@ var PtyManager = class extends EventEmitter {
       pendingQueue: [],
       outLineBuf: "",
       lastNotifyTitle: "",
-      idleTimer: null
+      idleTimer: null,
+      turnActive: false,
+      turnHadOutput: false,
+      turnStartedAt: 0
     };
     this.panes.set(paneId, pane);
     this._wireBridgeProcess(pane);
@@ -6716,16 +7139,45 @@ var PtyManager = class extends EventEmitter {
       if (pane.status === "starting" || pane.status === "idle" || pane.status === "done") {
         pane.status = "working";
       }
+      if (pane.turnActive && Date.now() - pane.turnStartedAt >= 200) {
+        pane.turnHadOutput = true;
+      }
       if (pane.idleTimer) clearTimeout(pane.idleTimer);
       pane.idleTimer = setTimeout(() => {
-        if (pane.status === "working" && Date.now() - pane.lastOutputAt >= 2400) {
+        if (pane.status === "working" && Date.now() - pane.lastOutputAt >= 2800) {
+          if (pane.turnActive && pane.turnHadOutput && pane.agent !== "claude") {
+            if (this._isNonHookPaneTurnFinished(pane)) {
+              pane.turnActive = false;
+              pane.turnHadOutput = false;
+              pane.status = "done";
+              pane.attentionMessage = "";
+              this._recordEvent({
+                type: "turn_done",
+                paneId: pane.paneId,
+                agent: pane.agent,
+                sessionId: pane.sessionId,
+                source: "vt_idle"
+              });
+              this._drainPendingQueue(pane);
+            }
+            return;
+          }
           pane.status = "idle";
           this._recordEvent({ type: "pane_idle", paneId: pane.paneId });
           this._drainPendingQueue(pane);
         }
-      }, 2600);
+      }, 3200);
       if (pane.idleTimer?.unref) pane.idleTimer.unref();
     }
+  }
+  _isNonHookPaneTurnFinished(pane) {
+    if (pane.agent === "shell") return true;
+    if (pane.agent === "codex") {
+      const { screenText } = this.readCleanScreen(pane.paneId, { maxLines: 14 });
+      if (/esc to interrupt|working\s*\(/i.test(screenText)) return false;
+      return /(?:^|\n)\s*›(?:\s|$)/m.test(screenText);
+    }
+    return true;
   }
   _sniffTerminalSignals(pane, utf8Chunk) {
     const osc9 = utf8Chunk.match(/\x1b\]9;([^\x07\x1b]+)(?:\x07|\x1b\\)/);
@@ -6761,7 +7213,7 @@ var PtyManager = class extends EventEmitter {
     const a = Buffer.from(String(pane.hookToken), "utf8");
     const b = Buffer.from(String(token), "utf8");
     if (a.length !== b.length) return false;
-    return crypto3.timingSafeEqual(a, b);
+    return crypto4.timingSafeEqual(a, b);
   }
   /**
    * Ingests structured non-invasive Hook callbacks from Claude Code or Codex.
@@ -6804,6 +7256,8 @@ var PtyManager = class extends EventEmitter {
         this._recordEvent({ type: "notification", paneId, agent, message: pane.attentionMessage, source: "hook" });
       }
     } else if (ev === "Stop") {
+      pane.turnActive = false;
+      pane.turnHadOutput = false;
       pane.status = "done";
       pane.attentionMessage = "";
       if (!pane.lastAssistantMessage && pane.transcriptPath) {
@@ -6853,35 +7307,52 @@ var PtyManager = class extends EventEmitter {
   /**
    * Human-draft-safe programmatic prompt injection into a live TUI.
    * Uses file-pointer handoff for large payloads and Bracketed Paste (\x1b[200~...\x1b[201~).
+   * Optionally resolves and stages pinned Skill snapshots inside the pane's workspace.
    */
-  injectPrompt(paneId, promptText, { stageOnly = false, submit = true, force = false, handoffPrefix = "handoff" } = {}) {
+  injectPrompt(paneId, promptText, { stageOnly = false, submit = true, force = false, handoffPrefix = "handoff", skills = [], skillOptions = {} } = {}) {
     const pane = this.panes.get(paneId);
     if (!pane) throw new Error(`Pane not found: ${paneId}`);
     if (pane.status === "exited") throw new Error(`Pane has exited: ${paneId}`);
+    let pinnedSkills = [];
     let payload = String(promptText || "");
+    if (Array.isArray(skills) && skills.length > 0) {
+      const resolved = resolveSkills(pane.cwd, skills, skillOptions);
+      pinnedSkills = stagePinnedSkills(pane.cwd, resolved);
+      const skillBlock = buildSkillHandoffSection(pinnedSkills);
+      if (skillBlock) {
+        payload = `${skillBlock}
+
+## Task Instructions
+${payload}`;
+      }
+    }
     let handoffFile = null;
-    if (payload.length > INLINE_PASTE_MAX_CHARS || payload.includes("\n\n")) {
+    if (pinnedSkills.length > 0 || payload.length > INLINE_PASTE_MAX_CHARS || payload.includes("\n\n")) {
       handoffFile = writeHandoffFile(pane.cwd, handoffPrefix, payload);
       payload = `Read and execute the instructions in ${handoffFile}`;
     }
     const humanRecentlyTyped = Date.now() - pane.lastHumanInputAt < HUMAN_TYPING_GRACE_MS;
     if (!force && (pane.humanOwned || humanRecentlyTyped || pane.status === "waiting_approval")) {
-      pane.pendingQueue.push({ payload, stageOnly, submit, handoffFile, queuedAt: Date.now() });
+      pane.pendingQueue.push({ payload, stageOnly, submit, handoffFile, pinnedSkills, queuedAt: Date.now() });
       return {
         queued: true,
         reason: pane.humanOwned ? "Pane is under manual human takeover" : pane.status === "waiting_approval" ? "Pane is waiting for user approval" : "User typed recently (human-draft-safe lock)",
         handoffFile,
+        pinnedSkills,
         queueLength: pane.pendingQueue.length
       };
     }
     this._deliverBracketedPaste(pane, payload, { stageOnly, submit });
-    return { queued: false, delivered: true, stageOnly, handoffFile };
+    return { queued: false, delivered: true, stageOnly, handoffFile, pinnedSkills };
   }
   _deliverBracketedPaste(pane, text, { stageOnly = false, submit = true } = {}) {
     const bracketed = `\x1B[200~${text}\x1B[201~`;
     pane.sendControl({ t: "i", d: Buffer.from(bracketed, "utf8").toString("base64") });
     if (!stageOnly && submit) {
       pane.status = "working";
+      pane.turnActive = true;
+      pane.turnHadOutput = false;
+      pane.turnStartedAt = Date.now();
       setTimeout(() => {
         if (pane.status !== "exited") {
           pane.sendControl({ t: "i", d: Buffer.from("\r", "ascii").toString("base64") });
@@ -7204,7 +7675,7 @@ var PtyManager = class extends EventEmitter {
 };
 
 // src/daemon/lib/ws-lite.mjs
-import crypto4 from "node:crypto";
+import crypto5 from "node:crypto";
 var WS_MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 function upgradeWebSocket(req, socket, head) {
   const key = req.headers["sec-websocket-key"];
@@ -7213,7 +7684,7 @@ function upgradeWebSocket(req, socket, head) {
     socket.destroy();
     return null;
   }
-  const accept = crypto4.createHash("sha1").update(`${key}${WS_MAGIC}`).digest("base64");
+  const accept = crypto5.createHash("sha1").update(`${key}${WS_MAGIC}`).digest("base64");
   const headers = [
     "HTTP/1.1 101 Switching Protocols",
     "Upgrade: websocket",
@@ -7387,7 +7858,7 @@ function upgradeWebSocket(req, socket, head) {
 
 // src/daemon/server.mjs
 var __filename = fileURLToPath(import.meta.url);
-var __dirname = path7.dirname(__filename);
+var __dirname = path8.dirname(__filename);
 function readBodyBuffer(req, maxBytes = 8 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
     const chunks = [];
@@ -7429,7 +7900,7 @@ function constantTimeEquals(a, b) {
   const ba = Buffer.from(String(a), "utf8");
   const bb = Buffer.from(String(b), "utf8");
   if (ba.length !== bb.length) return false;
-  return crypto5.timingSafeEqual(ba, bb);
+  return crypto6.timingSafeEqual(ba, bb);
 }
 function extractRequestTokens(req, urlObj) {
   const authHeader = String(req.headers.authorization || "");
@@ -7440,7 +7911,7 @@ function extractRequestTokens(req, urlObj) {
   return { bearer, sidecarHeader, queryToken, queryDaemonToken };
 }
 function contentTypeFor(filePath) {
-  const ext = path7.extname(filePath).toLowerCase();
+  const ext = path8.extname(filePath).toLowerCase();
   if (ext === ".html") return "text/html; charset=utf-8";
   if (ext === ".js" || ext === ".mjs") return "application/javascript; charset=utf-8";
   if (ext === ".css") return "text/css; charset=utf-8";
@@ -7451,14 +7922,14 @@ function contentTypeFor(filePath) {
 }
 var DAEMON_PROTOCOL_VERSION = 2;
 function getSocketLockPath(dataDir, kind = "inst") {
-  let normalized = path7.resolve(dataDir);
+  let normalized = path8.resolve(dataDir);
   try {
-    normalized = fs6.realpathSync(normalized);
+    normalized = fs7.realpathSync(normalized);
   } catch {
   }
-  const hash = crypto5.createHash("sha256").update(normalized).digest("hex").slice(0, 16);
-  const base = fs6.existsSync("/tmp") ? "/tmp" : os4.tmpdir();
-  return path7.join(base, `ac-${kind}-${hash}.sock`);
+  const hash = crypto6.createHash("sha256").update(normalized).digest("hex").slice(0, 16);
+  const base = fs7.existsSync("/tmp") ? "/tmp" : os5.tmpdir();
+  return path8.join(base, `ac-${kind}-${hash}.sock`);
 }
 function isUnixSocketLive(sockPath) {
   return new Promise((resolve) => {
@@ -7484,7 +7955,7 @@ async function acquireKernelInstanceSocket(dataDir) {
         });
       });
       try {
-        fs6.chmodSync(sockPath, 384);
+        fs7.chmodSync(sockPath, 384);
       } catch {
       }
       return { lockServer, sockPath };
@@ -7497,7 +7968,7 @@ async function acquireKernelInstanceSocket(dataDir) {
       const live = await isUnixSocketLive(sockPath);
       if (live) return null;
       try {
-        fs6.unlinkSync(sockPath);
+        fs7.unlinkSync(sockPath);
       } catch {
       }
     }
@@ -7506,11 +7977,11 @@ async function acquireKernelInstanceSocket(dataDir) {
 }
 async function startAcDaemonServer(options = {}) {
   const dataDir = resolveDataDir(options.dataDir || "");
-  const pluginRoot = options.pluginRoot || process.env.PLUGIN_ROOT || path7.resolve(__dirname, "../..");
-  const publicDir = options.publicDir || path7.join(pluginRoot, "sidecars", "ac_panel", "public");
-  const ptyBridgePath = options.ptyBridgePath || path7.join(pluginRoot, "runtime", "pty_bridge.py");
-  const daemonToken = options.daemonToken || crypto5.randomBytes(24).toString("hex");
-  const wsStreamToken = crypto5.randomBytes(24).toString("hex");
+  const pluginRoot = options.pluginRoot || process.env.PLUGIN_ROOT || path8.resolve(__dirname, "../..");
+  const publicDir = options.publicDir || path8.join(pluginRoot, "sidecars", "ac_panel", "public");
+  const ptyBridgePath = options.ptyBridgePath || path8.join(pluginRoot, "runtime", "pty_bridge.py");
+  const daemonToken = options.daemonToken || crypto6.randomBytes(24).toString("hex");
+  const wsStreamToken = crypto6.randomBytes(24).toString("hex");
   const sidecarUiToken = options.sidecarUiToken ?? (process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN || process.env.SIDECAR_TOKEN || "");
   let server = null;
   let sdkHandler = null;
@@ -7568,15 +8039,15 @@ async function startAcDaemonServer(options = {}) {
       }
     });
   }
-  const fallbackStartupCwd = isInternalPluginPath(process.cwd(), pluginRoot) ? os4.homedir() : process.cwd();
+  const fallbackStartupCwd = isInternalPluginPath(process.cwd(), pluginRoot) ? os5.homedir() : process.cwd();
   let activeWorkspaceCwd = options.defaultCwd || process.env.AC_DEFAULT_CWD || readLastWorkspaceCwd(dataDir, { pluginRoot }) || fallbackStartupCwd;
   function rememberWorkspaceCwd(candidate) {
     if (!candidate) return activeWorkspaceCwd;
-    const resolved = path7.resolve(String(candidate));
+    const resolved = path8.resolve(String(candidate));
     if (isInternalPluginPath(resolved, pluginRoot)) {
       return activeWorkspaceCwd;
     }
-    if (resolved.includes(`${path7.sep}.worktrees${path7.sep}`)) {
+    if (resolved.includes(`${path8.sep}.worktrees${path8.sep}`)) {
       return resolved;
     }
     const saved = saveLastWorkspaceCwd(resolved, dataDir, { pluginRoot });
@@ -7722,13 +8193,13 @@ async function startAcDaemonServer(options = {}) {
     }
     if (req.method === "GET" && !pathname.startsWith("/api/")) {
       const rel = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
-      const safePath = path7.resolve(publicDir, rel);
-      if (!safePath.startsWith(path7.resolve(publicDir)) || !fs6.existsSync(safePath) || fs6.statSync(safePath).isDirectory()) {
+      const safePath = path8.resolve(publicDir, rel);
+      if (!safePath.startsWith(path8.resolve(publicDir)) || !fs7.existsSync(safePath) || fs7.statSync(safePath).isDirectory()) {
         res.writeHead(404, { "Content-Type": "text/plain", ...cors });
         res.end("Not found");
         return;
       }
-      let content = fs6.readFileSync(safePath);
+      let content = fs7.readFileSync(safePath);
       if (rel === "index.html") {
         const reqToken = auth.kind === "sidecar" ? urlObj.searchParams.get("token") || sidecarUiToken || "" : "";
         const tokSuffix = reqToken ? `?token=${encodeURIComponent(reqToken)}` : "";
@@ -7822,9 +8293,9 @@ async function startAcDaemonServer(options = {}) {
           sendJson(res, 400, { ok: false, error: "Missing workspace path" }, cors);
           return;
         }
-        const expanded = rawCwd.startsWith("~/") ? path7.join(os4.homedir(), rawCwd.slice(2)) : rawCwd;
-        const resolved = path7.resolve(expanded);
-        if (!fs6.existsSync(resolved) || !fs6.statSync(resolved).isDirectory()) {
+        const expanded = rawCwd.startsWith("~/") ? path8.join(os5.homedir(), rawCwd.slice(2)) : rawCwd;
+        const resolved = path8.resolve(expanded);
+        if (!fs7.existsSync(resolved) || !fs7.statSync(resolved).isDirectory()) {
           sendJson(res, 400, { ok: false, error: `\u76EE\u5F55\u4E0D\u5B58\u5728\uFF1A${resolved}` }, cors);
           return;
         }
@@ -7865,7 +8336,7 @@ async function startAcDaemonServer(options = {}) {
       }
       if (req.method === "POST" && pathname === "/api/panes/spawn") {
         const body = await readJsonBody(req);
-        if (body.cwd && !body.isWorktree && !String(body.cwd).includes(`${path7.sep}.worktrees${path7.sep}`)) {
+        if (body.cwd && !body.isWorktree && !String(body.cwd).includes(`${path8.sep}.worktrees${path8.sep}`)) {
           rememberWorkspaceCwd(body.cwd);
         }
         const summary = ptyManager.spawnPane({ ...body, cwd: body.cwd || activeWorkspaceCwd });
@@ -7895,13 +8366,18 @@ async function startAcDaemonServer(options = {}) {
           return;
         }
         if (action === "inject" && req.method === "POST") {
-          const resObj = ptyManager.injectPrompt(paneId, body.prompt || body.text || "", {
-            stageOnly: Boolean(body.stageOnly),
-            submit: body.submit !== false,
-            force: Boolean(body.force),
-            handoffPrefix: body.handoffPrefix || "handoff"
-          });
-          sendJson(res, 200, { ok: true, ...resObj }, cors);
+          try {
+            const resObj = ptyManager.injectPrompt(paneId, body.prompt || body.text || "", {
+              stageOnly: Boolean(body.stageOnly),
+              submit: body.submit !== false,
+              force: Boolean(body.force),
+              handoffPrefix: body.handoffPrefix || "handoff",
+              skills: Array.isArray(body.skills) ? body.skills : []
+            });
+            sendJson(res, 200, { ok: true, ...resObj }, cors);
+          } catch (err) {
+            sendJson(res, 400, { ok: false, error: err?.message || String(err) }, cors);
+          }
           return;
         }
         if (action === "resize" && req.method === "POST") {
@@ -8051,10 +8527,10 @@ async function startAcDaemonServer(options = {}) {
           sendJson(res, 400, { ok: false, error: "Empty image payload" }, cors);
           return;
         }
-        const imgDir = path7.join(path7.resolve(cwd), ".ac", "images");
-        fs6.mkdirSync(imgDir, { recursive: true });
-        const imgPath = path7.join(imgDir, `paste-${Date.now()}-${crypto5.randomBytes(2).toString("hex")}.${ext}`);
-        fs6.writeFileSync(imgPath, dataBuf);
+        const imgDir = path8.join(path8.resolve(cwd), ".ac", "images");
+        fs7.mkdirSync(imgDir, { recursive: true });
+        const imgPath = path8.join(imgDir, `paste-${Date.now()}-${crypto6.randomBytes(2).toString("hex")}.${ext}`);
+        fs7.writeFileSync(imgPath, dataBuf);
         sendJson(res, 200, { ok: true, path: imgPath }, cors);
         return;
       }
@@ -8182,7 +8658,7 @@ async function startAcDaemonServer(options = {}) {
       } catch {
       }
       try {
-        fs6.unlinkSync(sockPath);
+        fs7.unlinkSync(sockPath);
       } catch {
       }
     }
@@ -8216,9 +8692,9 @@ async function startAcDaemonServer(options = {}) {
 function isMainModule() {
   if (!process.argv[1]) return false;
   try {
-    return fs6.realpathSync(process.argv[1]) === fs6.realpathSync(__filename);
+    return fs7.realpathSync(process.argv[1]) === fs7.realpathSync(__filename);
   } catch {
-    return path7.resolve(process.argv[1]) === path7.resolve(__filename);
+    return path8.resolve(process.argv[1]) === path8.resolve(__filename);
   }
 }
 if (isMainModule()) {

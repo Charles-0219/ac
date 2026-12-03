@@ -17,6 +17,9 @@
   - **动态路由 (`ac_orchestrate`)**：AGY 根据任务特征动态指派谁写谁审（`claude-impl-codex-review` / `codex-impl-claude-review`），或一键启动 **双端 Worktree 赛马 (`dual-worktree-race`)** 并行实现后盲审择优。
   - **高自治自动闭环 + 5 重熔断保护**：支持最多 **4 轮**（可配 `1–5` 轮）自动修复循环、去锚定对抗审查（Redaction Rule，剥离作者自述仅审规格+真实 Diff）、连续重复发现熔断、25s 阻塞看门狗（零轮询 `ac_wait_event`）与**人类打字/人工接管即时抢占锁**。
   - **破坏性命令安全底线**：常规编辑/测试全自动放行，但对 `git push --force`、`rm -rf`（根/家/上级/通配目录）及工作区外写入强制拦截。
+- **按任务非侵入式 Skill 共享与快照固定 (`skills?: string[]`)**
+  - `ac_pane_send`、`ac_rescue`、`ac_orchestrate` 均支持按任务挂载 Skill（如 `skills: ["demolab/gemini-frontend-design"]`），按白名单优先级（项目 `.agents/skills` → 个人 `~/.agents/skills` → 已启用插件 → 内置）解析并支持 `<namespace>/<name>` 同名消歧。
+  - 派单时将 `SKILL.md` 及轻量 `references/` 打包成 SHA-256 去重快照写入目标工作区 / Worktree 的 `.ac/handoffs/skills/`，天然穿透 Codex/Claude 沙箱边界、保证 `dual-worktree-race` 双端读到同一版本，且不污染全局 `~/.claude` / `~/.codex` 配置。
 - **共享工作区 + 一键隔离 Git Worktree**
   - 默认共享目录带「单写者冲突提醒 + 只读审查者」保护；一键创建的独立 Worktree 自动**携带当前未提交脏改动**、同步 `.env` / `.worktreeinclude`、禁用共享 `git stash`，并支持一键合回主分支与清理。
 - **OAuth 订阅保护 + 非侵入式会话 Hook**

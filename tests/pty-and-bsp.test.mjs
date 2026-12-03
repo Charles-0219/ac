@@ -164,6 +164,47 @@ test('Python PTY bridge + @xterm/headless snapshot, resize, OAuth stripping, and
     const woke = await waitPromise;
     assert.equal(woke.reason, 'waiting_approval');
     assert.equal(woke.pane.status, 'waiting_approval');
+
+    // Verify Codex writer spawn spec never mixes conflicting `-s` and `--approve-for-me`
+    const codexWriterSpec = mgr._buildSpawnSpec({
+      paneId: 'codex-w',
+      agent: 'codex',
+      role: 'writer',
+      sandbox: 'workspace-write',
+      cwd: tmpData,
+    });
+    assert.ok(codexWriterSpec.args.includes('--approve-for-me'));
+    assert.ok(!codexWriterSpec.args.includes('-s'), 'Codex writer must not combine -s with --approve-for-me');
+
+    const codexReviewerSpec = mgr._buildSpawnSpec({
+      paneId: 'codex-r',
+      agent: 'codex',
+      role: 'reviewer',
+      sandbox: 'read-only',
+      cwd: tmpData,
+    });
+    assert.ok(codexReviewerSpec.args.includes('-s'));
+    assert.ok(!codexReviewerSpec.args.includes('--approve-for-me'));
+
+    // Verify non-hook Codex TUI wakes waitForEvent with turn_done once output settles back to `› ` prompt
+    mgr.spawnPane({
+      paneId: 'mock-codex-tui',
+      agent: 'codex',
+      cwd: tmpData,
+      cmd: '/bin/sh',
+      args: [
+        '-c',
+        'printf "› Ask Codex to do anything\\n"; read line; sleep 0.35; printf "• Finished summary\\n› Ask Codex to do anything\\n"; sleep 10',
+      ],
+      cols: 100,
+      rows: 30,
+    });
+    await new Promise((r) => setTimeout(r, 250));
+    mgr.injectPrompt('mock-codex-tui', 'summarize report');
+    const codexDone = await mgr.waitForEvent({ paneIds: ['mock-codex-tui'], timeoutMs: 8000, stallThresholdMs: 25000 });
+    assert.equal(codexDone.reason, 'turn_done');
+    assert.equal(codexDone.event?.source, 'vt_idle');
+    assert.equal(codexDone.pane.status, 'done');
   } finally {
     mgr.shutdownAll();
     if (prevAnthropic === undefined) delete process.env.ANTHROPIC_API_KEY;

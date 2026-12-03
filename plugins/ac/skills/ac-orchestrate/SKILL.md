@@ -24,6 +24,7 @@ Use `ac-orchestrate` when AGY should act as the chief orchestrator across **Clau
    - Pass `useWorktree: true` if you want the writer isolated from the main working tree while carrying dirty edits.
 3. **Execute High-Autonomy Loop (`ac_orchestrate`)**:
    - Runs Writer -> Redacted Read-Only Reviewer -> Automated Repair up to `maxRounds` (default 4, clamped 1..5).
+   - Pass `skills: ["..."]` when the implementer should follow pinned Skill snapshot(s) (staged inside the workspace or both race worktrees; never leaked into the Redacted Reviewer prompt).
    - Built-in circuit breakers halt immediately if consecutive rounds report identical critical/high findings or if a writer fails.
    - For long runs, pass `background: true` and track via `ac_job_status` / `ac_job_result`.
 4. **Live Pane Alternative (Watch & Takeover Mode)**:
