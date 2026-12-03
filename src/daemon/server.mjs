@@ -18,6 +18,7 @@ import { isProcessAlive } from './lib/jobs.mjs';
 import { listOrchestrationTasks } from './lib/orchestrator.mjs';
 import { PtyManager } from './lib/pty-manager.mjs';
 import {
+  isInternalPluginPath,
   loadWorkspaceConfig,
   readDaemonInfo,
   readLastWorkspaceCwd,
@@ -246,18 +247,25 @@ export async function startAcDaemonServer(options = {}) {
     });
   }
 
+  const fallbackStartupCwd = isInternalPluginPath(process.cwd(), pluginRoot)
+    ? os.homedir()
+    : process.cwd();
   let activeWorkspaceCwd =
     options.defaultCwd ||
     process.env.AC_DEFAULT_CWD ||
-    readLastWorkspaceCwd(dataDir) ||
-    process.cwd();
+    readLastWorkspaceCwd(dataDir, { pluginRoot }) ||
+    fallbackStartupCwd;
 
   function rememberWorkspaceCwd(candidate) {
     if (!candidate) return activeWorkspaceCwd;
-    if (String(candidate).includes(`${path.sep}.worktrees${path.sep}`)) {
-      return path.resolve(candidate);
+    const resolved = path.resolve(String(candidate));
+    if (isInternalPluginPath(resolved, pluginRoot)) {
+      return activeWorkspaceCwd;
     }
-    const saved = saveLastWorkspaceCwd(candidate, dataDir);
+    if (resolved.includes(`${path.sep}.worktrees${path.sep}`)) {
+      return resolved;
+    }
+    const saved = saveLastWorkspaceCwd(resolved, dataDir, { pluginRoot });
     if (saved) activeWorkspaceCwd = saved;
     return activeWorkspaceCwd;
   }
@@ -487,7 +495,9 @@ export async function startAcDaemonServer(options = {}) {
 
       if (req.method === 'GET' && pathname === '/api/bootstrap') {
         const requestedCwd = urlObj.searchParams.get('cwd') || '';
-        const cwd = requestedCwd ? rememberWorkspaceCwd(requestedCwd) : activeWorkspaceCwd;
+        const cwd = requestedCwd && !isInternalPluginPath(requestedCwd, pluginRoot)
+          ? rememberWorkspaceCwd(requestedCwd)
+          : activeWorkspaceCwd;
         const envInfo = detectEnvironment();
         const wsConfig = loadWorkspaceConfig(cwd, dataDir);
         const panes = ptyManager.listPanes();
@@ -499,6 +509,7 @@ export async function startAcDaemonServer(options = {}) {
           snapshots[p.paneId] = snap;
           paneCursors[p.paneId] = snap ? snap.seq : 0;
         }
+        const gitRepo = isGitRepo(cwd);
         sendJson(
           res,
           200,
@@ -506,6 +517,7 @@ export async function startAcDaemonServer(options = {}) {
             ok: true,
             protocolVersion: DAEMON_PROTOCOL_VERSION,
             cwd,
+            isGit: gitRepo,
             port: actualPort,
             // Scoped read-only WS stream token (never leaks master daemonToken to UI!)
             wsUrl:
@@ -519,8 +531,41 @@ export async function startAcDaemonServer(options = {}) {
             config: wsConfig,
             panes,
             snapshots,
-            worktrees: isGitRepo(cwd) ? listWorktrees(cwd) : [],
+            worktrees: gitRepo ? listWorktrees(cwd) : [],
             tasks: listOrchestrationTasks(cwd, { limit: 8 }),
+          },
+          cors,
+        );
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/workspace') {
+        const body = await readJsonBody(req);
+        const rawCwd = String(body.cwd || '').trim();
+        if (!rawCwd) {
+          sendJson(res, 400, { ok: false, error: 'Missing workspace path' }, cors);
+          return;
+        }
+        const expanded = rawCwd.startsWith('~/') ? path.join(os.homedir(), rawCwd.slice(2)) : rawCwd;
+        const resolved = path.resolve(expanded);
+        if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
+          sendJson(res, 400, { ok: false, error: `目录不存在：${resolved}` }, cors);
+          return;
+        }
+        if (isInternalPluginPath(resolved, pluginRoot)) {
+          sendJson(res, 400, { ok: false, error: '不能将插件安装目录设为项目工作区' }, cors);
+          return;
+        }
+        const saved = rememberWorkspaceCwd(resolved);
+        const gitRepo = isGitRepo(saved);
+        sendJson(
+          res,
+          200,
+          {
+            ok: true,
+            cwd: saved,
+            isGit: gitRepo,
+            worktrees: gitRepo ? listWorktrees(saved) : [],
           },
           cors,
         );

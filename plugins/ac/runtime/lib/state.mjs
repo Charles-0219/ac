@@ -93,10 +93,22 @@ export function getLastWorkspacePath(dataDir = resolveDataDir()) {
   return path.join(dataDir, 'last-workspace.json');
 }
 
-export function saveLastWorkspaceCwd(cwd, dataDir = resolveDataDir()) {
+export function isInternalPluginPath(dirPath, pluginRoot = '') {
+  if (!dirPath) return false;
+  const normalized = path.resolve(String(dirPath)).replace(/\\/g, '/');
+  if (pluginRoot) {
+    const normRoot = path.resolve(String(pluginRoot)).replace(/\\/g, '/').replace(/\/+$/, '');
+    if (normalized === normRoot || normalized.startsWith(`${normRoot}/`)) return true;
+  }
+  return /(?:^|\/)\.gemini\/(?:config|antigravity\/builtin)\/plugins(?:\/|$)/.test(normalized);
+}
+
+export function saveLastWorkspaceCwd(cwd, dataDir = resolveDataDir(), { pluginRoot = '' } = {}) {
   if (!cwd) return '';
   const resolved = path.resolve(String(cwd));
   if (resolved === path.parse(resolved).root) return '';
+  if (resolved.includes(`${path.sep}.worktrees${path.sep}`)) return '';
+  if (isInternalPluginPath(resolved, pluginRoot)) return '';
   try {
     if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) return '';
   } catch {
@@ -110,10 +122,11 @@ export function saveLastWorkspaceCwd(cwd, dataDir = resolveDataDir()) {
   return resolved;
 }
 
-export function readLastWorkspaceCwd(dataDir = resolveDataDir()) {
+export function readLastWorkspaceCwd(dataDir = resolveDataDir(), { pluginRoot = '' } = {}) {
   const stored = readJsonSafe(getLastWorkspacePath(dataDir), null);
   const candidate = typeof stored?.cwd === 'string' ? stored.cwd.trim() : '';
   if (!candidate) return '';
+  if (isInternalPluginPath(candidate, pluginRoot)) return '';
   try {
     if (fs.existsSync(candidate) && fs.statSync(candidate).isDirectory()) {
       return candidate;

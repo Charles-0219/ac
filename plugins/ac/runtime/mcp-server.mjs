@@ -10,6 +10,7 @@
  */
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -42,6 +43,7 @@ import {
   runCodexReview,
 } from './lib/runners.mjs';
 import {
+  isInternalPluginPath,
   loadWorkspaceConfig,
   readLastWorkspaceCwd,
   resolveDataDir,
@@ -70,13 +72,83 @@ function isWorktreePath(p) {
   return String(p || '').includes(`${path.sep}.worktrees${path.sep}`);
 }
 
+// MCP Client Roots discovery (allows AC Workbench to know the real Antigravity workspace automatically)
+let clientSupportsRoots = false;
+let cachedClientRoot = '';
+let nextServerReqId = 1;
+const pendingClientRequests = new Map();
+
+function sendServerRequest(method, params = {}, timeoutMs = 1500) {
+  return new Promise((resolve) => {
+    const id = `ac-srv-${nextServerReqId++}`;
+    const timer = setTimeout(() => {
+      pendingClientRequests.delete(id);
+      resolve(null);
+    }, timeoutMs);
+    if (timer?.unref) timer.unref();
+    pendingClientRequests.set(id, (msg) => {
+      clearTimeout(timer);
+      resolve(msg?.result ?? null);
+    });
+    try {
+      process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+    } catch {
+      clearTimeout(timer);
+      pendingClientRequests.delete(id);
+      resolve(null);
+    }
+  });
+}
+
+async function refreshClientRoots() {
+  if (!clientSupportsRoots) return cachedClientRoot;
+  const result = await sendServerRequest('roots/list', {});
+  const roots = Array.isArray(result?.roots) ? result.roots : [];
+  for (const r of roots) {
+    const uri = typeof r?.uri === 'string' ? r.uri : '';
+    if (!uri.startsWith('file://')) continue;
+    try {
+      const dir = path.resolve(fileURLToPath(uri));
+      if (isInternalPluginPath(dir, PLUGIN_ROOT) || isWorktreePath(dir)) continue;
+      if (fs.existsSync(dir) && fs.statSync(dir).isDirectory()) {
+        cachedClientRoot = dir;
+        saveLastWorkspaceCwd(dir, DATA_DIR, { pluginRoot: PLUGIN_ROOT });
+        return cachedClientRoot;
+      }
+    } catch {
+      // ignore invalid URI
+    }
+  }
+  return cachedClientRoot;
+}
+
 function defaultCwd(args) {
   if (args?.cwd) {
-    const resolved = path.resolve(args.cwd);
-    if (!isWorktreePath(resolved)) saveLastWorkspaceCwd(resolved, DATA_DIR);
-    return resolved;
+    const raw = String(args.cwd).trim();
+    const expanded = raw.startsWith('~/') ? path.join(os.homedir(), raw.slice(2)) : raw;
+    const resolved = path.resolve(expanded);
+    if (!isInternalPluginPath(resolved, PLUGIN_ROOT)) {
+      if (!isWorktreePath(resolved)) saveLastWorkspaceCwd(resolved, DATA_DIR, { pluginRoot: PLUGIN_ROOT });
+      return resolved;
+    }
   }
-  return path.resolve(process.env.AC_DEFAULT_CWD || readLastWorkspaceCwd(DATA_DIR) || process.cwd());
+  if (cachedClientRoot) return cachedClientRoot;
+  if (process.env.AC_DEFAULT_CWD) return path.resolve(process.env.AC_DEFAULT_CWD);
+  const persisted = readLastWorkspaceCwd(DATA_DIR, { pluginRoot: PLUGIN_ROOT });
+  if (persisted) return persisted;
+  const procCwd = path.resolve(process.cwd());
+  if (!isInternalPluginPath(procCwd, PLUGIN_ROOT)) return procCwd;
+  return os.homedir();
+}
+
+async function resolveEffectiveCwd(args) {
+  if (args?.cwd && !isInternalPluginPath(args.cwd, PLUGIN_ROOT)) {
+    return defaultCwd(args);
+  }
+  if (clientSupportsRoots && !cachedClientRoot) {
+    await refreshClientRoots();
+  }
+  return defaultCwd(args);
 }
 
 const TOOLS = [
@@ -452,7 +524,7 @@ function textResult(text, structured = null, isError = false) {
 }
 
 async function executeTool(name, args = {}) {
-  const cwd = defaultCwd(args);
+  const cwd = await resolveEffectiveCwd(args);
 
   if (name === 'ac_open_panel') {
     const res = await callDaemon({
@@ -766,33 +838,50 @@ async function executeTool(name, args = {}) {
 
   // --- Worktrees ---
   if (name === 'ac_worktree_manage') {
-    if (args.action === 'list') {
-      const worktrees = isGitRepo(cwd) ? listWorktrees(cwd) : [];
-      return textResult(`Found ${worktrees.length} worktree(s).`, { ok: true, worktrees });
-    }
-    if (args.action === 'create') {
-      const created = createIsolatedWorktree(cwd, {
-        agent: args.agent || 'worker',
-        slug: args.slug || '',
-        carryDirty: args.carryDirty !== false,
-      });
-      return textResult(
-        `Created isolated worktree \`${created.worktreePath}\` on branch \`${created.branch}\` (carried ${created.carriedFiles.length} dirty file(s)).\nNote: ${created.warning}`,
-        { ok: true, ...created },
-      );
-    }
-    if (args.action === 'apply') {
-      const applied = applyWorktreeToMain(cwd, args.worktreePath, {
-        overwriteUntracked: Boolean(args.overwriteUntracked),
-      });
-      return textResult(`Applied changes from \`${applied.worktreePath}\` onto main workspace.`, { ok: true, ...applied });
-    }
-    if (args.action === 'prune') {
-      const pruned = pruneWorktree(cwd, args.worktreePath, {
-        deleteBranch: args.deleteBranch !== false,
-        force: Boolean(args.force),
-      });
-      return textResult(`Removed worktree \`${pruned.removed}\`.`, { ok: true, ...pruned });
+    try {
+      const gitReady = isGitRepo(cwd);
+      if (args.action === 'list') {
+        const worktrees = gitReady ? listWorktrees(cwd) : [];
+        return textResult(`Found ${worktrees.length} worktree(s).`, { ok: true, cwd, isGit: gitReady, worktrees });
+      }
+      if (!gitReady) {
+        const msg = `当前工作区不是 Git 仓库（${cwd}）。请先在 Worktree 菜单或设置中切换到你的 Git 项目目录。`;
+        return textResult(msg, { ok: false, notGitRepo: true, cwd, isGit: false, error: msg }, true);
+      }
+      if (args.action === 'create') {
+        const created = createIsolatedWorktree(cwd, {
+          agent: args.agent || 'worker',
+          slug: args.slug || '',
+          carryDirty: args.carryDirty !== false,
+        });
+        return textResult(
+          `Created isolated worktree \`${created.worktreePath}\` on branch \`${created.branch}\` (carried ${created.carriedFiles.length} dirty file(s)).\nNote: ${created.warning}`,
+          { ok: true, cwd, isGit: true, ...created, worktrees: listWorktrees(cwd) },
+        );
+      }
+      if (args.action === 'apply') {
+        const applied = applyWorktreeToMain(cwd, args.worktreePath, {
+          overwriteUntracked: Boolean(args.overwriteUntracked),
+        });
+        return textResult(
+          `Applied changes from \`${applied.worktreePath}\` onto main workspace.`,
+          { ok: true, cwd, isGit: true, ...applied, worktrees: listWorktrees(cwd) },
+        );
+      }
+      if (args.action === 'prune') {
+        const pruned = pruneWorktree(cwd, args.worktreePath, {
+          deleteBranch: args.deleteBranch !== false,
+          force: Boolean(args.force),
+        });
+        return textResult(
+          `Removed worktree \`${pruned.removed}\`.`,
+          { ok: true, cwd, isGit: true, ...pruned, worktrees: listWorktrees(cwd) },
+        );
+      }
+      return textResult(`Unsupported worktree action: ${args.action}`, { ok: false, error: 'Unsupported action' }, true);
+    } catch (err) {
+      const msg = err?.message || String(err);
+      return textResult(msg, { ok: false, cwd, isGit: isGitRepo(cwd), error: msg }, true);
     }
   }
 
@@ -822,10 +911,9 @@ async function executeTool(name, args = {}) {
 
   // --- App-Only Hidden PTY Tools ---
   if (name === 'ac_pty_bootstrap') {
-    const explicitOrPersisted =
-      args?.cwd || process.env.AC_DEFAULT_CWD || readLastWorkspaceCwd(DATA_DIR) || '';
-    const pathname = explicitOrPersisted
-      ? `/api/bootstrap?cwd=${encodeURIComponent(path.resolve(explicitOrPersisted))}`
+    const safeCwd = !isInternalPluginPath(cwd, PLUGIN_ROOT) ? cwd : '';
+    const pathname = safeCwd
+      ? `/api/bootstrap?cwd=${encodeURIComponent(safeCwd)}`
       : '/api/bootstrap';
     const res = await callDaemon({
       pluginRoot: PLUGIN_ROOT,
@@ -926,6 +1014,29 @@ async function executeTool(name, args = {}) {
       });
       return textResult('ok', res.data, res.status >= 400);
     }
+    if (args.action === 'set_workspace') {
+      const raw = String(args.cwd || '').trim();
+      const expanded = raw.startsWith('~/') ? path.join(os.homedir(), raw.slice(2)) : raw;
+      const target = expanded ? path.resolve(expanded) : '';
+      if (!target || !fs.existsSync(target) || !fs.statSync(target).isDirectory()) {
+        const msg = `目录不存在：${target || '(空)'}`;
+        return textResult(msg, { ok: false, error: msg }, true);
+      }
+      if (isInternalPluginPath(target, PLUGIN_ROOT)) {
+        const msg = '不能将插件安装目录设为项目工作区';
+        return textResult(msg, { ok: false, error: msg }, true);
+      }
+      saveLastWorkspaceCwd(target, DATA_DIR, { pluginRoot: PLUGIN_ROOT });
+      cachedClientRoot = target;
+      const res = await callDaemon({
+        pluginRoot: PLUGIN_ROOT,
+        dataDir: DATA_DIR,
+        method: 'POST',
+        pathname: '/api/workspace',
+        body: { cwd: target },
+      });
+      return textResult(res.data?.ok ? `Workspace set to ${target}` : (res.data?.error || 'Failed'), res.data, res.status >= 400);
+    }
   }
 
   return textResult(`Unknown tool: ${name}`, { ok: false }, true);
@@ -946,11 +1057,25 @@ async function handleRpc(msg) {
   if (!msg || typeof msg !== 'object') return;
   const { id, method, params } = msg;
 
+  // Handle responses to server-initiated requests (e.g. roots/list)
+  if (!method && id !== undefined && id !== null && pendingClientRequests.has(id)) {
+    const resolve = pendingClientRequests.get(id);
+    pendingClientRequests.delete(id);
+    resolve(msg);
+    return;
+  }
+
   // Notifications have no id
-  if (id === undefined || id === null) return;
+  if (id === undefined || id === null) {
+    if (method === 'notifications/initialized' || method === 'notifications/roots/list_changed') {
+      refreshClientRoots().catch(() => {});
+    }
+    return;
+  }
 
   try {
     if (method === 'initialize') {
+      clientSupportsRoots = Boolean(params?.capabilities?.roots);
       sendResponse(id, {
         protocolVersion: params?.protocolVersion || '2025-03-26',
         capabilities: {

@@ -85,10 +85,13 @@ export class AcTransport {
   async _callMcpTool(name, args = {}) {
     if (!this.mcpApp) throw new Error('MCP App not connected');
     const result = await this.mcpApp.callServerTool({ name, arguments: args });
+    const txt = result?.content?.find((c) => c.type === 'text')?.text || '';
+    if (result?.isError) {
+      throw new Error(result?.structuredContent?.error || txt || `Tool ${name} failed`);
+    }
     if (result?.structuredContent) return result.structuredContent;
-    const txt = result?.content?.find((c) => c.type === 'text')?.text || '{}';
     try {
-      return JSON.parse(txt);
+      return JSON.parse(txt || '{}');
     } catch {
       return { raw: txt };
     }
@@ -432,6 +435,13 @@ export class AcTransport {
     return this._callMcpTool('ac_pty_control', { action: 'update_config', cwd, ...patch });
   }
 
+  async listWorktrees(cwd) {
+    if (this.mode === 'sidecar') {
+      return this._sidecarFetchJson(`/api/worktrees?cwd=${encodeURIComponent(cwd || '')}`);
+    }
+    return this._callMcpTool('ac_worktree_manage', { action: 'list', cwd });
+  }
+
   async createWorktree(cwd, opts) {
     if (this.mode === 'sidecar') {
       return this._sidecarFetchJson('/api/worktrees/create', { method: 'POST', body: { cwd, ...opts } });
@@ -444,6 +454,23 @@ export class AcTransport {
       return this._sidecarFetchJson('/api/worktrees/apply', { method: 'POST', body: { cwd, worktreePath } });
     }
     return this._callMcpTool('ac_worktree_manage', { action: 'apply', cwd, worktreePath });
+  }
+
+  async pruneWorktree(cwd, worktreePath, { deleteBranch = true, force = true } = {}) {
+    if (this.mode === 'sidecar') {
+      return this._sidecarFetchJson('/api/worktrees/prune', {
+        method: 'POST',
+        body: { cwd, worktreePath, deleteBranch, force },
+      });
+    }
+    return this._callMcpTool('ac_worktree_manage', { action: 'prune', cwd, worktreePath, deleteBranch, force });
+  }
+
+  async setWorkspace(cwd) {
+    if (this.mode === 'sidecar') {
+      return this._sidecarFetchJson('/api/workspace', { method: 'POST', body: { cwd } });
+    }
+    return this._callMcpTool('ac_pty_control', { action: 'set_workspace', cwd });
   }
 
   async uploadImage(cwd, ext, dataB64) {

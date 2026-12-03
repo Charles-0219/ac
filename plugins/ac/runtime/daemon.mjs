@@ -6179,10 +6179,21 @@ function getDaemonDiscoveryPath(dataDir = resolveDataDir()) {
 function getLastWorkspacePath(dataDir = resolveDataDir()) {
   return path3.join(dataDir, "last-workspace.json");
 }
-function saveLastWorkspaceCwd(cwd, dataDir = resolveDataDir()) {
+function isInternalPluginPath(dirPath, pluginRoot = "") {
+  if (!dirPath) return false;
+  const normalized = path3.resolve(String(dirPath)).replace(/\\/g, "/");
+  if (pluginRoot) {
+    const normRoot = path3.resolve(String(pluginRoot)).replace(/\\/g, "/").replace(/\/+$/, "");
+    if (normalized === normRoot || normalized.startsWith(`${normRoot}/`)) return true;
+  }
+  return /(?:^|\/)\.gemini\/(?:config|antigravity\/builtin)\/plugins(?:\/|$)/.test(normalized);
+}
+function saveLastWorkspaceCwd(cwd, dataDir = resolveDataDir(), { pluginRoot = "" } = {}) {
   if (!cwd) return "";
   const resolved = path3.resolve(String(cwd));
   if (resolved === path3.parse(resolved).root) return "";
+  if (resolved.includes(`${path3.sep}.worktrees${path3.sep}`)) return "";
+  if (isInternalPluginPath(resolved, pluginRoot)) return "";
   try {
     if (!fs3.existsSync(resolved) || !fs3.statSync(resolved).isDirectory()) return "";
   } catch {
@@ -6195,10 +6206,11 @@ function saveLastWorkspaceCwd(cwd, dataDir = resolveDataDir()) {
   );
   return resolved;
 }
-function readLastWorkspaceCwd(dataDir = resolveDataDir()) {
+function readLastWorkspaceCwd(dataDir = resolveDataDir(), { pluginRoot = "" } = {}) {
   const stored = readJsonSafe(getLastWorkspacePath(dataDir), null);
   const candidate = typeof stored?.cwd === "string" ? stored.cwd.trim() : "";
   if (!candidate) return "";
+  if (isInternalPluginPath(candidate, pluginRoot)) return "";
   try {
     if (fs3.existsSync(candidate) && fs3.statSync(candidate).isDirectory()) {
       return candidate;
@@ -7556,13 +7568,18 @@ async function startAcDaemonServer(options = {}) {
       }
     });
   }
-  let activeWorkspaceCwd = options.defaultCwd || process.env.AC_DEFAULT_CWD || readLastWorkspaceCwd(dataDir) || process.cwd();
+  const fallbackStartupCwd = isInternalPluginPath(process.cwd(), pluginRoot) ? os4.homedir() : process.cwd();
+  let activeWorkspaceCwd = options.defaultCwd || process.env.AC_DEFAULT_CWD || readLastWorkspaceCwd(dataDir, { pluginRoot }) || fallbackStartupCwd;
   function rememberWorkspaceCwd(candidate) {
     if (!candidate) return activeWorkspaceCwd;
-    if (String(candidate).includes(`${path7.sep}.worktrees${path7.sep}`)) {
-      return path7.resolve(candidate);
+    const resolved = path7.resolve(String(candidate));
+    if (isInternalPluginPath(resolved, pluginRoot)) {
+      return activeWorkspaceCwd;
     }
-    const saved = saveLastWorkspaceCwd(candidate, dataDir);
+    if (resolved.includes(`${path7.sep}.worktrees${path7.sep}`)) {
+      return resolved;
+    }
+    const saved = saveLastWorkspaceCwd(resolved, dataDir, { pluginRoot });
     if (saved) activeWorkspaceCwd = saved;
     return activeWorkspaceCwd;
   }
@@ -7760,7 +7777,7 @@ async function startAcDaemonServer(options = {}) {
       }
       if (req.method === "GET" && pathname === "/api/bootstrap") {
         const requestedCwd = urlObj.searchParams.get("cwd") || "";
-        const cwd = requestedCwd ? rememberWorkspaceCwd(requestedCwd) : activeWorkspaceCwd;
+        const cwd = requestedCwd && !isInternalPluginPath(requestedCwd, pluginRoot) ? rememberWorkspaceCwd(requestedCwd) : activeWorkspaceCwd;
         const envInfo = detectEnvironment();
         const wsConfig = loadWorkspaceConfig(cwd, dataDir);
         const panes = ptyManager.listPanes();
@@ -7772,6 +7789,7 @@ async function startAcDaemonServer(options = {}) {
           snapshots[p.paneId] = snap;
           paneCursors[p.paneId] = snap ? snap.seq : 0;
         }
+        const gitRepo = isGitRepo(cwd);
         sendJson(
           res,
           200,
@@ -7779,6 +7797,7 @@ async function startAcDaemonServer(options = {}) {
             ok: true,
             protocolVersion: DAEMON_PROTOCOL_VERSION,
             cwd,
+            isGit: gitRepo,
             port: actualPort,
             // Scoped read-only WS stream token (never leaks master daemonToken to UI!)
             wsUrl: auth.kind === "daemon" ? `ws://127.0.0.1:${actualPort}/ws?wsToken=${encodeURIComponent(wsStreamToken)}` : "",
@@ -7789,8 +7808,40 @@ async function startAcDaemonServer(options = {}) {
             config: wsConfig,
             panes,
             snapshots,
-            worktrees: isGitRepo(cwd) ? listWorktrees(cwd) : [],
+            worktrees: gitRepo ? listWorktrees(cwd) : [],
             tasks: listOrchestrationTasks(cwd, { limit: 8 })
+          },
+          cors
+        );
+        return;
+      }
+      if (req.method === "POST" && pathname === "/api/workspace") {
+        const body = await readJsonBody(req);
+        const rawCwd = String(body.cwd || "").trim();
+        if (!rawCwd) {
+          sendJson(res, 400, { ok: false, error: "Missing workspace path" }, cors);
+          return;
+        }
+        const expanded = rawCwd.startsWith("~/") ? path7.join(os4.homedir(), rawCwd.slice(2)) : rawCwd;
+        const resolved = path7.resolve(expanded);
+        if (!fs6.existsSync(resolved) || !fs6.statSync(resolved).isDirectory()) {
+          sendJson(res, 400, { ok: false, error: `\u76EE\u5F55\u4E0D\u5B58\u5728\uFF1A${resolved}` }, cors);
+          return;
+        }
+        if (isInternalPluginPath(resolved, pluginRoot)) {
+          sendJson(res, 400, { ok: false, error: "\u4E0D\u80FD\u5C06\u63D2\u4EF6\u5B89\u88C5\u76EE\u5F55\u8BBE\u4E3A\u9879\u76EE\u5DE5\u4F5C\u533A" }, cors);
+          return;
+        }
+        const saved = rememberWorkspaceCwd(resolved);
+        const gitRepo = isGitRepo(saved);
+        sendJson(
+          res,
+          200,
+          {
+            ok: true,
+            cwd: saved,
+            isGit: gitRepo,
+            worktrees: gitRepo ? listWorktrees(saved) : []
           },
           cors
         );

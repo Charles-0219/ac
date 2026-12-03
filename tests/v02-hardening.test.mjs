@@ -834,6 +834,15 @@ test('Unified MCP App layout has no duplicate sidecar manifest and persists last
     });
     assert.equal(b2.status, 200);
     assert.equal(b2.json.cwd, projectA);
+
+    // Requesting bootstrap with internal plugin dir must NOT poison activeWorkspaceCwd
+    const fakePluginDir = path.join(dir, '.gemini', 'config', 'plugins', 'ac');
+    fs.mkdirSync(fakePluginDir, { recursive: true });
+    const bPlugin = await httpGet(daemon2.port, `/api/bootstrap?cwd=${encodeURIComponent(fakePluginDir)}`, {
+      Authorization: `Bearer ${daemon2.daemonToken}`,
+    });
+    assert.equal(bPlugin.status, 200);
+    assert.equal(bPlugin.json.cwd, projectA);
   } finally {
     if (daemon2) await daemon2.close();
     fs.rmSync(dir, { recursive: true, force: true });

@@ -10,6 +10,7 @@ import {
   computeFlatGeometry,
   createLeaf,
   removeNode,
+  reorientTree,
   splitNode,
 } from '../src/ui/bsp-layout.mjs';
 
@@ -50,6 +51,50 @@ test('BSP layout flat-geometry splitting, narrow mode, maximize, and removal', (
   assert.equal(narrowSplit.p1.height, 50);
   assert.equal(narrowSplit.p2.height, 50);
   assert.equal(narrowSplit.p3.visible, false);
+
+  // Clicking the bottom pane p2 while p1 is secondary must NOT swap their positions
+  const narrowStable = computeFlatGeometry(root, {
+    allPaneIds: ['p1', 'p2', 'p3'],
+    narrowMode: true,
+    activeTabId: 'p2',
+    secondaryTabId: 'p1',
+    layoutMode: 'horizontal',
+  });
+  assert.deepEqual(narrowStable.p1, { left: 0, top: 0, width: 100, height: 50, visible: true });
+  assert.deepEqual(narrowStable.p2, { left: 0, top: 50, width: 100, height: 50, visible: true });
+
+  // Explicit left/right split works in narrow mode too
+  const narrowSideBySide = computeFlatGeometry(root, {
+    allPaneIds: ['p1', 'p2', 'p3'],
+    narrowMode: true,
+    activeTabId: 'p1',
+    layoutMode: 'vertical',
+  });
+  assert.deepEqual(narrowSideBySide.p1, { left: 0, top: 0, width: 50, height: 100, visible: true });
+  assert.deepEqual(narrowSideBySide.p2, { left: 50, top: 0, width: 50, height: 100, visible: true });
+
+  // Re-orienting wide tree to horizontal stacks all 3 panes cleanly in equal rows
+  const reoriented = reorientTree(root, 'horizontal');
+  const wideHorizontal = computeFlatGeometry(reoriented, {
+    allPaneIds: ['p1', 'p2', 'p3'],
+    layoutMode: 'horizontal',
+  });
+  assert.equal(wideHorizontal.p1.width, 100);
+  assert.equal(wideHorizontal.p2.width, 100);
+  assert.equal(wideHorizontal.p3.width, 100);
+  assert.ok(Math.abs(wideHorizontal.p1.height - 100 / 3) < 0.01);
+  assert.ok(Math.abs(wideHorizontal.p2.height - 100 / 3) < 0.01);
+  assert.ok(Math.abs(wideHorizontal.p3.height - 100 / 3) < 0.01);
+
+  // Explicit single mode focuses active pane even in wide viewport
+  const wideSingle = computeFlatGeometry(root, {
+    allPaneIds: ['p1', 'p2', 'p3'],
+    activeTabId: 'p3',
+    layoutMode: 'single',
+  });
+  assert.equal(wideSingle.p3.visible, true);
+  assert.equal(wideSingle.p3.width, 100);
+  assert.equal(wideSingle.p1.visible, false);
 
   root = removeNode(root, 'p2');
   assert.deepEqual(collectLeafIds(root), ['p1', 'p3']);

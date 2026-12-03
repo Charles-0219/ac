@@ -1,7 +1,7 @@
 /**
  * Pure BSP (Binary Space Partitioning) layout engine with flat-geometry output.
  * Computes CSS percentage rectangles for every mounted pane so splitting,
- * swapping, hiding, or maximizing NEVER unmounts an xterm.js instance.
+ * re-orienting, swapping, hiding, or maximizing NEVER unmounts an xterm.js instance.
  */
 
 export function createLeaf(paneId) {
@@ -42,6 +42,31 @@ export function removeNode(node, targetPaneId) {
   return { ...node, first, second };
 }
 
+/**
+ * Re-orients every split node in the BSP tree to the requested direction
+ * ('vertical' = left|right columns, 'horizontal' = top/bottom rows) with even splits.
+ */
+export function reorientTree(node, direction = 'vertical') {
+  if (!node) return null;
+  const leaves = collectLeafIds(node);
+  if (leaves.length <= 1) return leaves.length === 1 ? createLeaf(leaves[0]) : null;
+  const dir = direction === 'horizontal' ? 'horizontal' : 'vertical';
+
+  function buildBalanced(ids) {
+    if (ids.length === 1) return createLeaf(ids[0]);
+    const leftCount = Math.ceil(ids.length / 2);
+    return {
+      type: 'split',
+      direction: dir,
+      ratio: leftCount / ids.length,
+      first: buildBalanced(ids.slice(0, leftCount)),
+      second: buildBalanced(ids.slice(leftCount)),
+    };
+  }
+
+  return buildBalanced(leaves);
+}
+
 export function collectLeafIds(node, out = []) {
   if (!node) return out;
   if (node.type === 'leaf') {
@@ -61,8 +86,25 @@ export function containsLeaf(node, paneId) {
 
 /**
  * Computes flat percentage rects { [paneId]: { left, top, width, height, visible } }.
+ *
+ * Supported `layoutMode` values:
+ *  - 'auto' (default): legacy behavior (narrowMode single/narrowVerticalSplit; wide BSP tree)
+ *  - 'single': show only activeTabId at 100% x 100%
+ *  - 'vertical': left|right split (narrow shows 2 panes 50/50; wide renders BSP tree)
+ *  - 'horizontal': top/bottom split (narrow shows 2 panes 50/50; wide renders BSP tree)
  */
-export function computeFlatGeometry(root, { allPaneIds = [], maximizedId = null, narrowMode = false, activeTabId = null, narrowVerticalSplit = false } = {}) {
+export function computeFlatGeometry(
+  root,
+  {
+    allPaneIds = [],
+    maximizedId = null,
+    narrowMode = false,
+    activeTabId = null,
+    secondaryTabId = null,
+    narrowVerticalSplit = false,
+    layoutMode = 'auto',
+  } = {},
+) {
   const rects = {};
   for (const id of allPaneIds) {
     rects[id] = { left: 0, top: 0, width: 100, height: 100, visible: false };
@@ -76,18 +118,45 @@ export function computeFlatGeometry(root, { allPaneIds = [], maximizedId = null,
     return rects;
   }
 
-  if (narrowMode) {
-    if (narrowVerticalSplit && visibleLeaves.length >= 2) {
-      const topId = visibleLeaves.includes(activeTabId) ? activeTabId : visibleLeaves[0];
-      const botId = visibleLeaves.find((id) => id !== topId) || visibleLeaves[1];
-      rects[topId] = { left: 0, top: 0, width: 100, height: 50, visible: true };
-      rects[botId] = { left: 0, top: 50, width: 100, height: 50, visible: true };
-      return rects;
-    }
-    const chosen = visibleLeaves.includes(activeTabId) ? activeTabId : visibleLeaves[0];
-    rects[chosen] = { left: 0, top: 0, width: 100, height: 100, visible: true };
+  const primaryId = visibleLeaves.includes(activeTabId) ? activeTabId : visibleLeaves[0];
+  const pickPair = () => {
+    const second =
+      secondaryTabId && secondaryTabId !== primaryId && visibleLeaves.includes(secondaryTabId)
+        ? secondaryTabId
+        : visibleLeaves.find((id) => id !== primaryId) || visibleLeaves[1];
+    // Preserve stable leaf order so clicking between two visible split panes never swaps their positions
+    return [primaryId, second].sort((a, b) => visibleLeaves.indexOf(a) - visibleLeaves.indexOf(b));
+  };
+
+  if (layoutMode === 'single') {
+    rects[primaryId] = { left: 0, top: 0, width: 100, height: 100, visible: true };
     return rects;
   }
+
+  if (narrowMode) {
+    const splitDir =
+      layoutMode === 'vertical'
+        ? 'vertical'
+        : layoutMode === 'horizontal' || narrowVerticalSplit
+          ? 'horizontal'
+          : '';
+    if (splitDir && visibleLeaves.length >= 2) {
+      const [firstId, secondId] = pickPair();
+      if (splitDir === 'vertical') {
+        rects[firstId] = { left: 0, top: 0, width: 50, height: 100, visible: true };
+        rects[secondId] = { left: 50, top: 0, width: 50, height: 100, visible: true };
+      } else {
+        rects[firstId] = { left: 0, top: 0, width: 100, height: 50, visible: true };
+        rects[secondId] = { left: 0, top: 50, width: 100, height: 50, visible: true };
+      }
+      return rects;
+    }
+    rects[primaryId] = { left: 0, top: 0, width: 100, height: 100, visible: true };
+    return rects;
+  }
+
+  const effectiveRoot =
+    layoutMode === 'vertical' || layoutMode === 'horizontal' ? reorientTree(root, layoutMode) : root;
 
   function walk(node, x, y, w, h) {
     if (!node) return;
@@ -107,6 +176,6 @@ export function computeFlatGeometry(root, { allPaneIds = [], maximizedId = null,
     }
   }
 
-  walk(root, 0, 0, 100, 100);
+  walk(effectiveRoot, 0, 0, 100, 100);
   return rects;
 }

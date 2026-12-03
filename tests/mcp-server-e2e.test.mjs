@@ -145,6 +145,17 @@ test('MCP server full JSON-RPC handshake, ui:// resource, ac_setup, ac_adversari
     assert.equal(adv.result.structuredContent.review.verdict, 'approve');
     assert.equal(adv.result.structuredContent.sessionId, 'mock-codex-thread-99');
 
+    // Test ac_worktree_manage returns graceful tool isError (not JSON-RPC -32603 crash) on non-git folder
+    const nonGitDir = path.join(tmpDir, 'not-a-repo');
+    fs.mkdirSync(nonGitDir, { recursive: true });
+    const badWt = await rpc('tools/call', {
+      name: 'ac_worktree_manage',
+      arguments: { action: 'create', cwd: nonGitDir, agent: 'claude' },
+    });
+    assert.equal(badWt.error, undefined, 'Non-git worktree error must not be a raw JSON-RPC protocol error');
+    assert.equal(badWt.result.isError, true);
+    assert.equal(badWt.result.structuredContent.notGitRepo, true);
+
     // Test ac_rescue spark model alias mapping
     const rescue = await rpc('tools/call', {
       name: 'ac_rescue',
