@@ -88,6 +88,12 @@ npm run uninstall-local
 
 ---
 
+## 全部 Skill 使用指南
+
+关于 7 个内置 Skill（`ac-panel`、`ac-rescue`、`ac-adversarial-review`、`ac-orchestrate`、`ac-review`、`ac-setup`、`ac-jobs`）的梯队定位、可直接照抄的自然语言指令示例及组合工作流，请查看完整文档：[**SKILLS.md**](./SKILLS.md)。
+
+---
+
 ## 仓库架构
 
 ```text
