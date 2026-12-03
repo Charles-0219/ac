@@ -1,6 +1,14 @@
 node_modules/
 .ac/
 .worktrees/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+daemon.json
+auth.json
+last-workspace.json
 *.log
 .DS_Store
 tmp/
