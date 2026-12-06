@@ -1,8 +1,8 @@
-# AC — Antigravity + Codex TUI + Claude Code TUI Plugin
+# AC v0.3.0 — Antigravity × Codex App-Server Monitor + Claude Code Plugin
 
-AC bundles a persistent Python-PTY multi-agent daemon, unified dual-entrypoint MCP App BSP terminal workbench (`AC Workbench` in both Left Sidebar `global` and Right `aux_pane`), dynamic 3-way orchestration MCP server (`ac-hub`), skills, subagents, rules, and guarded lifecycle hooks into one self-contained Antigravity plugin.
+AC bundles an official **`codex app-server --stdio`** bidirectional control plane, a warm-paper/dark-scroll **Visual Monitor MCP App** (`AC Monitor` with sticky multi-color spark progress bars, live commands, inline Diff review comments, official 5h/7d Codex quota ring, and mid-turn Steer), a persistent Python-PTY **BSP Terminal Workbench** (`AC Terminal`), dynamic 3-way orchestration (`ac-hub`), APFS CoW-warmed Git worktrees, skills, subagents, rules, and guarded lifecycle hooks into one self-contained Antigravity plugin.
 
 ## Quick Start
 1. Run `ac_setup` to confirm `claude`, `codex`, `python3`, and OAuth subscription protection.
-2. Open the unified BSP terminal panel via the left sidebar (**AC Workbench**), the right Aux Pane `+` menu, or by asking Antigravity to run `ac_open_panel`.
-3. Ask Antigravity to run a dynamic `Plan -> Impl -> Adversarial Review` pipeline (`ac_orchestrate`) or a standalone `ac_review` / `ac_adversarial_review` / `ac_rescue`.
+2. Open **AC Monitor** via the right Aux Pane `+` menu, the left sidebar, or by asking Antigravity to run `ac_open_panel` (offline browser preview: open `runtime/ui/monitor-app.html?demo=1`).
+3. Ask Antigravity to dispatch work (`ac_dispatch` / `ac_rescue`), steer mid-turn (`ac_steer`), run a 3-way `Plan -> Impl -> Adversarial Review` pipeline (`ac_orchestrate`), or switch to **AC Terminal** (`ac_open_terminal`) for raw keyboard TUI control.

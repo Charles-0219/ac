@@ -273,11 +273,82 @@ function copyBootstrapFiles(sourceRoot, targetRoot) {
 }
 
 /**
+ * Fast Copy-on-Write (macOS APFS `cp -cR` / Linux `cp --reflink=auto -a`) warmup
+ * for heavy ignored dependency directories (`node_modules`, `.venv`, `venv`, etc.).
+ * Skips silently if the path is missing, already present, or filesystem lacks CoW.
+ */
+export function warmupWorktreeDeps(sourceRoot, targetRoot, { candidates = null } = {}) {
+  const defaultDirs = ['node_modules', '.venv', 'venv'];
+  let extraDirs = [];
+  const warmupJson = path.join(sourceRoot, '.ac', 'warmup.json');
+  if (fs.existsSync(warmupJson)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(warmupJson, 'utf8'));
+      if (Array.isArray(parsed?.dirs)) extraDirs = parsed.dirs.map(String);
+    } catch {
+      // ignore invalid warmup.json
+    }
+  }
+  const list = Array.from(new Set([...(candidates || defaultDirs), ...extraDirs])).filter(
+    (d) => d && !d.includes('..') && !path.isAbsolute(d),
+  );
+  const warmed = [];
+  for (const rel of list) {
+    const src = path.join(sourceRoot, rel);
+    const dst = path.join(targetRoot, rel);
+    if (!fs.existsSync(src) || fs.existsSync(dst)) continue;
+    // Only clone git-ignored directories so we never pollute git status!
+    let isIgnored = false;
+    try {
+      execFileSync('git', ['check-ignore', '-q', rel], {
+        cwd: sourceRoot,
+        env: { ...process.env, PATH: buildEnrichedPath() },
+        stdio: 'ignore',
+      });
+      isIgnored = true;
+    } catch {
+      isIgnored = false;
+    }
+    if (!isIgnored) {
+      continue;
+    }
+    try {
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      if (process.platform === 'darwin') {
+        execFileSync('cp', ['-cR', src, dst], { stdio: 'ignore', timeout: 15_000 });
+        warmed.push({ path: rel, method: 'apfs-cow' });
+      } else if (process.platform === 'linux') {
+        execFileSync('cp', ['--reflink=always', '-a', src, dst], { stdio: 'ignore', timeout: 15_000 });
+        warmed.push({ path: rel, method: 'reflink' });
+      }
+    } catch {
+      // Do not fall back to slow full copy; skip gracefully
+    }
+  }
+  return warmed;
+}
+
+/**
+ * Captures a bounded unified git diff (tracked + small untracked files) for visual Diff views.
+ */
+export function captureWorkspaceDiff(cwd, { maxBytes = 120 * 1024 } = {}) {
+  if (!isGitRepo(cwd)) return { isGit: false, diff: '', stat: '', changedFiles: [] };
+  const ctx = collectReviewContext(cwd, { scope: 'uncommitted', maxDiffBytes: maxBytes });
+  return {
+    isGit: true,
+    diff: ctx.diff,
+    stat: ctx.stat,
+    changedFiles: ctx.changedFiles,
+    truncated: ctx.truncated,
+  };
+}
+
+/**
  * Creates an isolated Git worktree under `<repo>/.worktrees/ac-<agent>-<slug>`.
  * Optionally carries over current dirty tracked & untracked edits cleanly WITHOUT
- * touching `git stash` (avoiding the shared-stash cross-worktree corruption trap!).
+ * touching `git stash`, and warms heavy ignored deps via APFS CoW / Linux reflink.
  */
-export function createIsolatedWorktree(cwd, { agent = 'worker', slug = '', baseRef = 'HEAD', carryDirty = true } = {}) {
+export function createIsolatedWorktree(cwd, { agent = 'worker', slug = '', baseRef = 'HEAD', carryDirty = true, warmup = true } = {}) {
   const repoRoot = getRepoRoot(cwd);
   if (!isGitRepo(repoRoot)) {
     throw new Error(`Not a git repository: ${repoRoot}`);
@@ -325,6 +396,7 @@ export function createIsolatedWorktree(cwd, { agent = 'worker', slug = '', baseR
   }
 
   const bootstrapCopied = copyBootstrapFiles(repoRoot, wtPath);
+  const warmedDeps = warmup ? warmupWorktreeDeps(repoRoot, wtPath) : [];
 
   return {
     repoRoot,
@@ -332,6 +404,7 @@ export function createIsolatedWorktree(cwd, { agent = 'worker', slug = '', baseR
     branch: branchName,
     carriedFiles,
     bootstrapCopied,
+    warmedDeps,
     warning: 'Do NOT use `git stash` inside worktrees (stash is shared across all worktrees); use temporary WIP commits instead.',
   };
 }

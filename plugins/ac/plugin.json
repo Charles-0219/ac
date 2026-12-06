@@ -1,18 +1,18 @@
 {
   "name": "ac",
   "displayName": "AC",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "author": {
     "name": "Charles-0219",
     "url": "https://github.com/Charles-0219"
   },
   "homepage": "https://github.com/Charles-0219/ac",
   "repository": "https://github.com/Charles-0219/ac",
-  "description": "AC unifies Antigravity, live Codex TUI, and live Claude Code TUI in a dual-entrypoint BSP terminal workbench with dynamic multi-agent orchestration, isolated Git worktrees, and read-only adversarial reviews.",
+  "description": "AC v0.3.0 unifies Antigravity with an official Codex app-server visual monitor (sticky spark progress bar, live commands & inline diff review, 5h/7d quota ring, mid-turn Steer), Claude Code, 3-way orchestration, APFS CoW worktrees, and live BSP terminal takeover.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Open the AC BSP workbench and launch Claude Code + Codex side by side",
-    "Run an AC dynamic Plan → Impl → Adversarial Review pipeline on this task",
-    "Run a read-only Codex adversarial review on my uncommitted changes"
+    "打开 AC Monitor 可视化面板，查看 Codex 实时进度和 5h/7d 额度",
+    "用 ac_dispatch 派发一个编码任务给 Codex，并在右侧监控面板看进度和 Diff",
+    "跑一次 AC 三方动态编排（Plan → Impl → 脱敏红队对抗审）"
   ]
 }

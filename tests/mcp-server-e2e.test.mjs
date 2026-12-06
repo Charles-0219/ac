@@ -112,8 +112,12 @@ test('MCP server full JSON-RPC handshake, ui:// resource, ac_setup, ac_adversari
     assert.ok(names.includes('ac_pty_bootstrap'));
 
     const openTool = toolsRes.result.tools.find((t) => t.name === 'ac_open_panel');
-    assert.equal(openTool._meta.ui.resourceUri, 'ui://ac/workbench.html');
+    assert.equal(openTool._meta.ui.resourceUri, 'ui://ac/monitor.html');
     assert.equal(openTool._meta['com.google.antigravity/ui'].entrypoints.length, 2);
+
+    const terminalTool = toolsRes.result.tools.find((t) => t.name === 'ac_open_terminal');
+    assert.equal(terminalTool._meta.ui.resourceUri, 'ui://ac/workbench.html');
+    assert.equal(terminalTool._meta['com.google.antigravity/ui'].entrypoints.length, 2);
 
     const openRes = await rpc('tools/call', {
       name: 'ac_open_panel',

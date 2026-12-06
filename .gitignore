@@ -13,3 +13,6 @@ last-workspace.json
 .DS_Store
 tmp/
 dist/
+.gov/
+*.bak
+

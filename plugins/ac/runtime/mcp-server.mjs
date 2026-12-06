@@ -23,6 +23,7 @@ import {
   listWorktrees,
   pruneWorktree,
 } from './lib/git.mjs';
+import { DispatchController } from './lib/dispatch-controller.mjs';
 import {
   cancelJob,
   createJobRecord,
@@ -54,6 +55,7 @@ import {
   resolveDataDir,
   saveLastWorkspaceCwd,
   saveWorkspaceConfig,
+  writeHandoffFile,
 } from './lib/state.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -62,6 +64,7 @@ const PLUGIN_ROOT = path.resolve(__dirname, '..');
 const PROMPTS_DIR = path.join(PLUGIN_ROOT, 'prompts');
 const SCHEMAS_DIR = path.join(PLUGIN_ROOT, 'schemas');
 const CLI_PATH = path.join(PLUGIN_ROOT, 'runtime', 'cli.mjs');
+const MONITOR_URI = 'ui://ac/monitor.html';
 const APP_URI = 'ui://ac/workbench.html';
 
 function parseArgFlag(prefix) {
@@ -72,6 +75,11 @@ function parseArgFlag(prefix) {
 }
 
 const DATA_DIR = resolveDataDir(parseArgFlag('--data-dir=') || process.env.PLUGIN_DATA || '');
+const controller = new DispatchController({
+  dataDir: DATA_DIR,
+  promptsDir: PROMPTS_DIR,
+  schemasDir: SCHEMAS_DIR,
+});
 
 function isWorktreePath(p) {
   return String(p || '').includes(`${path.sep}.worktrees${path.sep}`);
@@ -159,9 +167,35 @@ async function resolveEffectiveCwd(args) {
 const TOOLS = [
   {
     name: 'ac_open_panel',
-    title: 'AC Workbench',
+    title: 'AC Monitor',
     description:
-      'Open or focus the unified AC BSP terminal workbench (live Codex TUI + Claude Code TUI + Shell). Supports both full-page left sidebar (`global`) and right side pane (`aux_pane`) sharing the same persistent PTY sessions.',
+      'Open or focus the visual AC Monitor dashboard (live sticky progress bar, streaming commands & syntax-highlighted diffs, inline review comments, official 5h/7d Codex quota ring, mid-turn Steer/reply, and quick Terminal switch).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        cwd: { type: 'string', description: 'Optional workspace directory path.' },
+        runId: { type: 'string', description: 'Optional specific runId to focus in the monitor.' },
+        autoSpawnPair: {
+          type: 'boolean',
+          description: 'If true, also ensure Claude Code + Codex live PTY panes are spawned in background.',
+        },
+      },
+    },
+    _meta: {
+      ui: { resourceUri: MONITOR_URI },
+      'com.google.antigravity/ui': {
+        entrypoints: [
+          { type: 'aux_pane', title: 'AC Monitor' },
+          { type: 'global', title: 'AC Monitor' },
+        ],
+      },
+    },
+  },
+  {
+    name: 'ac_open_terminal',
+    title: 'AC Terminal',
+    description:
+      'Open or focus the native interactive BSP Terminal workbench (live xterm.js Codex TUI + Claude Code TUI + Shell with keyboard takeover).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -176,9 +210,91 @@ const TOOLS = [
       ui: { resourceUri: APP_URI },
       'com.google.antigravity/ui': {
         entrypoints: [
-          { type: 'global', title: 'AC Workbench' },
-          { type: 'aux_pane', title: 'AC Workbench' },
+          { type: 'aux_pane', title: 'AC Terminal' },
+          { type: 'global', title: 'AC Terminal' },
         ],
+      },
+    },
+  },
+  {
+    name: 'ac_dispatch',
+    title: 'AC Visual Dispatch (Codex App-Server / Claude / 3-Way)',
+    description:
+      'Dispatch a coding, debugging, or analysis task to Codex (via official `codex app-server --stdio` with live progress, mid-turn steering, and interactive approvals), Claude Code, or 3-way Orchestration. Streams real-time commands, diffs, and progress into AC Monitor.',
+    inputSchema: {
+      type: 'object',
+      required: ['prompt'],
+      properties: {
+        cwd: { type: 'string' },
+        prompt: { type: 'string', description: 'Detailed task instruction or specification.' },
+        title: { type: 'string', description: 'Short human-friendly title shown in AC Monitor.' },
+        executor: {
+          type: 'string',
+          enum: ['codex', 'claude', 'auto'],
+          description: 'Target executor (defaults to AC Monitor top-bar selection).',
+        },
+        sandbox: {
+          type: 'string',
+          enum: ['workspace-write', 'read-only', 'danger-full-access'],
+          description: 'Execution sandbox policy (default: workspace-write).',
+        },
+        approvalPolicy: {
+          type: 'string',
+          enum: ['never', 'on-request'],
+          description: 'Codex approval policy (default: never, or on-request to confirm commands in panel).',
+        },
+        model: { type: 'string', description: 'Optional model override (empty inherits panel/CLI default).' },
+        effort: {
+          type: 'string',
+          enum: ['inherit', 'auto', 'low', 'medium', 'high', 'xhigh'],
+          description: 'Reasoning effort override (omit or "inherit" to respect ~/.codex/config.toml).',
+        },
+        speed: {
+          type: 'string',
+          enum: ['inherit', 'fast', 'standard'],
+          description: 'Codex Fast speed tier toggle.',
+        },
+        worktree: { type: 'boolean', description: 'Force isolated Git worktree (with APFS CoW warmup).' },
+        skills: { type: 'array', items: { type: 'string' } },
+        resume: { type: 'boolean', description: 'Continue the latest thread in this workspace.' },
+        sessionId: { type: 'string', description: 'Explicit Codex threadId or Claude sessionId to resume.' },
+        fresh: { type: 'boolean', description: 'Start a fresh thread.' },
+        ephemeral: { type: 'boolean', description: 'Keep Codex thread ephemeral so Desktop history stays clean.' },
+        background: { type: 'boolean', description: 'Return immediately with runId while streaming in AC Monitor.' },
+        syncWaitSec: { type: 'integer', minimum: 0, maximum: 150, description: 'Max seconds to wait synchronously before seamless background handoff (default 120).' },
+        clientRequestId: { type: 'string', description: 'Optional idempotency key to prevent duplicate dispatch on retries.' },
+        localImages: { type: 'array', items: { type: 'string' }, description: 'Optional local image file paths for Codex multimodal input.' },
+      },
+    },
+  },
+  {
+    name: 'ac_steer',
+    title: 'Steer Active Codex Turn or Continue Run',
+    description:
+      'Inject mid-turn guidance (`turn/steer`) into a running Codex task without restarting it, or seamlessly reply & continue a completed run in the same thread/worktree.',
+    inputSchema: {
+      type: 'object',
+      required: ['runId', 'text'],
+      properties: {
+        runId: { type: 'string' },
+        text: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'ac_reply',
+    title: 'Answer Pending Codex Approval or Question',
+    description:
+      'Respond to a pending Codex command/file approval or `requestUserInput` question surfaced by an active `codex app-server` turn.',
+    inputSchema: {
+      type: 'object',
+      required: ['runId', 'interactionId'],
+      properties: {
+        runId: { type: 'string' },
+        interactionId: { type: 'string' },
+        decision: { type: 'string', enum: ['accept', 'acceptForSession', 'decline', 'cancel'] },
+        text: { type: 'string' },
+        answers: { type: 'object' },
       },
     },
   },
@@ -436,6 +552,84 @@ const TOOLS = [
       },
     },
   },
+  // --- App-Only Hidden Monitor Tools (zero LLM context token bloat!) ---
+  {
+    name: 'ac_app_snapshot',
+    description: 'Internal app-only visual monitor incremental state snapshot.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        cwd: { type: 'string' },
+        activeRunId: { type: 'string' },
+        sinceSeq: { type: 'integer' },
+        includeAllProjects: { type: 'boolean' },
+      },
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
+    name: 'ac_app_quota',
+    description: 'Internal app-only official Codex 5h/7d rate limit reader (`account/rateLimits/read`).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        cwd: { type: 'string' },
+        force: { type: 'boolean' },
+      },
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
+    name: 'ac_app_models',
+    description: 'Internal app-only live Codex model catalog reader (`model/list`).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        cwd: { type: 'string' },
+        force: { type: 'boolean' },
+      },
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
+    name: 'ac_app_settings',
+    description: 'Internal app-only monitor settings getter/setter.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        patch: { type: 'object' },
+      },
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
+    name: 'ac_app_action',
+    description: 'Internal app-only monitor interactive command dispatcher (steer, answer, cancel, diff review, rework, telemetry, health).',
+    inputSchema: {
+      type: 'object',
+      required: ['action'],
+      properties: {
+        action: { type: 'string' },
+        cwd: { type: 'string' },
+        runId: { type: 'string' },
+        interactionId: { type: 'string' },
+        text: { type: 'string' },
+        decision: { type: 'string' },
+        answers: { type: 'object' },
+        filePath: { type: 'string' },
+        line: { type: 'integer' },
+        side: { type: 'string' },
+        commentId: { type: 'string' },
+        extraNote: { type: 'string' },
+        windowAction: { type: 'string' },
+        executor: { type: 'string' },
+        sandbox: { type: 'string' },
+        worktree: { type: 'boolean' },
+        days: { type: 'integer' },
+      },
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
   // --- App-Only Hidden Tools (zero LLM context token bloat!) ---
   {
     name: 'ac_pty_bootstrap',
@@ -510,9 +704,9 @@ const TOOLS = [
   },
 ];
 
-async function getResourceMetadata() {
+async function getResourceMetadata({ allowSpawn = false } = {}) {
   let daemon = await probeRunningDaemon(DATA_DIR);
-  if (!daemon || daemon.legacy) {
+  if (allowSpawn && (!daemon || daemon.legacy)) {
     try {
       daemon = await ensureDaemon({ pluginRoot: PLUGIN_ROOT, dataDir: DATA_DIR });
     } catch {
@@ -544,9 +738,59 @@ function textResult(text, structured = null, isError = false) {
 }
 
 async function executeTool(name, args = {}) {
+  if (name === 'ac_app_snapshot') {
+    const snap = controller.store.getSnapshot({
+      cwd: args.cwd || defaultCwd(),
+      activeRunId: args.activeRunId || '',
+      sinceSeq: Number(args.sinceSeq || 0),
+      includeAllProjects: args.includeAllProjects !== false,
+    });
+    return textResult('snapshot', { ...snap, codexConfig: controller.codex.getCachedConfigSummary() }, false);
+  }
+
   const cwd = await resolveEffectiveCwd(args);
 
   if (name === 'ac_open_panel') {
+    const snap = controller.store.getSnapshot({ cwd, activeRunId: args.runId || '', includeAllProjects: true });
+    let paneCount = 0;
+    if (args.autoSpawnPair) {
+      try {
+        const res = await callDaemon({
+          pluginRoot: PLUGIN_ROOT,
+          dataDir: DATA_DIR,
+          method: 'GET',
+          pathname: `/api/bootstrap?cwd=${encodeURIComponent(cwd)}`,
+        });
+        paneCount = (res.data?.panes || []).length;
+        if (paneCount === 0) {
+          await callDaemon({
+            pluginRoot: PLUGIN_ROOT,
+            dataDir: DATA_DIR,
+            method: 'POST',
+            pathname: '/api/panes/spawn',
+            body: { agent: 'claude', role: 'writer', sandbox: 'workspace-write', cwd },
+          });
+          await callDaemon({
+            pluginRoot: PLUGIN_ROOT,
+            dataDir: DATA_DIR,
+            method: 'POST',
+            pathname: '/api/panes/spawn',
+            body: { agent: 'codex', role: 'reviewer', sandbox: 'read-only', cwd },
+          });
+          paneCount = 2;
+        }
+      } catch {
+        // daemon optional for monitor-only view
+      }
+    }
+    const activeCount = (snap.runs || []).filter((r) => ['queued', 'connecting', 'running', 'waiting_user'].includes(r.status)).length;
+    return textResult(
+      `AC Monitor is active for workspace \`${cwd}\` (${activeCount} active run(s), ${snap.runs?.length || 0} recent).`,
+      { ok: true, cwd, runId: args.runId || snap.activeRun?.runId || '', activeCount, paneCount },
+    );
+  }
+
+  if (name === 'ac_open_terminal') {
     const res = await callDaemon({
       pluginRoot: PLUGIN_ROOT,
       dataDir: DATA_DIR,
@@ -572,8 +816,83 @@ async function executeTool(name, args = {}) {
       paneCount = 2;
     }
     return textResult(
-      `AC Workbench is active on daemon port ${res.daemon.port} (${paneCount} live pane(s)) for workspace \`${cwd}\`.`,
+      `AC Terminal (BSP) is active on daemon port ${res.daemon.port} (${paneCount} live pane(s)) for workspace \`${cwd}\`.`,
       { ok: true, cwd, paneCount },
+    );
+  }
+
+  if (name === 'ac_dispatch') {
+    const out = await controller.dispatch({
+      cwd,
+      prompt: args.prompt,
+      title: args.title || '',
+      executor: args.executor || '',
+      kind: 'dispatch',
+      sandbox: args.sandbox || '',
+      approvalPolicy: args.approvalPolicy || '',
+      model: args.model || '',
+      effort: args.effort || '',
+      speed: args.speed || '',
+      worktree: Boolean(args.worktree),
+      skills: Array.isArray(args.skills) ? args.skills : [],
+      resume: Boolean(args.resume),
+      sessionId: args.sessionId || '',
+      fresh: Boolean(args.fresh),
+      ephemeral: args.ephemeral,
+      background: Boolean(args.background),
+      syncWaitSec: args.syncWaitSec,
+      clientRequestId: args.clientRequestId || '',
+      localImages: Array.isArray(args.localImages) ? args.localImages : [],
+    });
+    if (out.deduplicated) {
+      return textResult(
+        `Deduplicated request (${out.dedupReason}) — tracking existing run \`${out.runId}\` (status: **${out.status}**).`,
+        out,
+        false,
+      );
+    }
+    if (out.background || out.handoff) {
+      return textResult(
+        `Run \`${out.runId}\` is **${out.status}** in AC Monitor${out.threadId ? ` (thread \`${out.threadId}\`)` : ''}. Track with \`ac_job_status(jobId="${out.runId}")\`, steer mid-turn with \`ac_steer\`, or watch live in AC Monitor.`,
+        out,
+        false,
+      );
+    }
+    const filesNote =
+      Array.isArray(out.changedFiles) && out.changedFiles.length > 0
+        ? `\n\n**Changed Files (${out.changedFiles.length})**: ${out.changedFiles.map((f) => `\`${f}\``).join(', ')}`
+        : '';
+    const healthNote =
+      out.sessionHealth?.level && out.sessionHealth.level !== 'ok'
+        ? `\n\n> **Session Health (${out.sessionHealth.level})**: ${out.sessionHealth.reasons.join('；')}`
+        : '';
+    const resumeNote = out.threadId ? `\n\n---\nRun ID: \`${out.runId}\` | Resume: \`codex resume ${out.threadId}\`` : `\n\n---\nRun ID: \`${out.runId}\``;
+    return textResult(`${out.output || out.error || '(no output)'}${filesNote}${healthNote}${resumeNote}`, out, !out.ok);
+  }
+
+  if (name === 'ac_steer') {
+    const out = await controller.steerOrContinue(args.runId, args.text);
+    return textResult(
+      out.ok
+        ? out.mode === 'steered'
+          ? `Injected mid-turn steer into active Codex run \`${args.runId}\`.`
+          : `Continued run \`${args.runId}\` in new turn \`${out.runId}\`.`
+        : out.error || 'Failed to steer run.',
+      out,
+      !out.ok,
+    );
+  }
+
+  if (name === 'ac_reply') {
+    const out = controller.answerInteraction(args.runId, args.interactionId, {
+      decision: args.decision,
+      text: args.text,
+      answers: args.answers,
+    });
+    return textResult(
+      out.ok ? `Delivered reply to interaction \`${args.interactionId}\` (${out.summary || 'ok'}).` : out.error || 'Failed to answer interaction.',
+      out,
+      !out.ok,
     );
   }
 
@@ -636,26 +955,7 @@ async function executeTool(name, args = {}) {
         return textResult(err?.message || String(err), { ok: false, error: err?.message || String(err) }, true);
       }
     }
-    if (args.background) {
-      const routed = chooseDynamicStrategy(args.goal, { explicitStrategy: strategy });
-      const job = createJobRecord(
-        cwd,
-        {
-          kind: 'orchestrate',
-          agent: 'multi',
-          summary: `[${routed.strategy}] ${String(args.goal).slice(0, 120)}`,
-          params: { ...args, strategy: routed.strategy, skills: requestedSkills },
-        },
-        DATA_DIR,
-      );
-      const running = spawnBackgroundWorker({ cliScriptPath: CLI_PATH, cwd, jobId: job.jobId, dataDir: DATA_DIR });
-      return textResult(
-        `Started background AC orchestration job \`${running.jobId}\` (strategy: \`${routed.strategy}\`${requestedSkills.length > 0 ? `, skills: ${requestedSkills.join(', ')}` : ''}). Track with \`ac_job_status\` / \`ac_job_result\`.`,
-        { ok: true, background: true, job: running },
-      );
-    }
-
-    const out = await runAutoOrchestration({
+    const out = await controller.dispatchOrchestration({
       cwd,
       goal: args.goal,
       spec: args.spec || '',
@@ -666,18 +966,23 @@ async function executeTool(name, args = {}) {
       effort: args.effort || '',
       useWorktree: Boolean(args.useWorktree),
       skills: requestedSkills,
-      promptsDir: PROMPTS_DIR,
-      schemasDir: SCHEMAS_DIR,
-      dataDir: DATA_DIR,
+      background: Boolean(args.background),
     });
+    if (out.background || out.handoff) {
+      return textResult(
+        `Started AC 3-way orchestration \`${out.runId}\` (strategy: \`${out.strategy}\`${requestedSkills.length > 0 ? `, skills: ${requestedSkills.join(', ')}` : ''}). Watch live in **AC Monitor** or check \`ac_job_status(jobId="${out.runId}")\`.`,
+        out,
+        false,
+      );
+    }
     const skillsLine =
       Array.isArray(out.pinnedSkills) && out.pinnedSkills.length > 0
         ? `- **Pinned Skills**: ${out.pinnedSkills.map((s) => `\`${s.qualifiedName}@${s.hash}\` (${(s.bytes / 1024).toFixed(1)} KiB)`).join(', ')}`
         : '';
     const text = [
-      `## AC Orchestration — ${out.status.toUpperCase()}`,
-      `- **Task ID**: \`${out.taskId}\``,
-      `- **Strategy**: \`${out.strategy}\` (${out.routeReason})`,
+      `## AC Orchestration — ${String(out.status || 'done').toUpperCase()}`,
+      `- **Run ID**: \`${out.runId}\` | **Task ID**: \`${out.taskId || ''}\``,
+      `- **Strategy**: \`${out.strategy}\` (${out.routeReason || ''})`,
       skillsLine,
       out.roundsCompleted !== undefined ? `- **Rounds**: ${out.roundsCompleted}/${out.maxRounds}` : '',
       out.haltedReason ? `- **Notice**: ${out.haltedReason}` : '',
@@ -695,18 +1000,17 @@ async function executeTool(name, args = {}) {
       const running = spawnBackgroundWorker({ cliScriptPath: CLI_PATH, cwd, jobId: job.jobId, dataDir: DATA_DIR });
       return textResult(`Started background review job \`${running.jobId}\`.`, { ok: true, background: true, job: running });
     }
-    const wsCfg = loadWorkspaceConfig(cwd, DATA_DIR);
-    const out = await runCodexReview({
+    const out = await controller.runTrackedReview({
       cwd,
+      adversarial: false,
+      reviewer: 'codex',
       scope: args.scope || 'uncommitted',
       base: args.base || '',
       commit: args.commit || '',
       model: args.model || '',
       effort: args.effort || '',
-      oauthProtected: wsCfg.oauthProtected,
     });
-    if (out.sessionId) saveWorkspaceConfig(cwd, { lastCodexSessionId: out.sessionId }, DATA_DIR);
-    return textResult(out.output || out.stderr || '(no review output)', out, !out.ok);
+    return textResult(out.output || out.stderr || out.error || '(no review output)', out, !out.ok);
   }
 
   if (name === 'ac_adversarial_review') {
@@ -724,9 +1028,9 @@ async function executeTool(name, args = {}) {
       const running = spawnBackgroundWorker({ cliScriptPath: CLI_PATH, cwd, jobId: job.jobId, dataDir: DATA_DIR });
       return textResult(`Started background adversarial review job \`${running.jobId}\`.`, { ok: true, background: true, job: running });
     }
-    const wsCfg = loadWorkspaceConfig(cwd, DATA_DIR);
-    const out = await runAdversarialReview({
+    const out = await controller.runTrackedReview({
       cwd,
+      adversarial: true,
       reviewer: args.reviewer || 'codex',
       scope: args.scope || 'uncommitted',
       base: args.base || '',
@@ -735,91 +1039,39 @@ async function executeTool(name, args = {}) {
       specContext: args.specContext || '',
       model: args.model || '',
       effort: args.effort || '',
-      oauthProtected: wsCfg.oauthProtected,
-      promptsDir: PROMPTS_DIR,
-      schemasDir: SCHEMAS_DIR,
     });
-    const md = renderReviewMarkdown(out.review, {
-      reviewer: out.reviewer,
-      targetLabel: out.targetLabel,
-      sessionId: out.sessionId,
-    });
-    return textResult(md, out, !out.ok);
+    return textResult(out.markdown || out.error || '(no review output)', out, !out.ok);
   }
 
   if (name === 'ac_rescue') {
     const agent = args.agent || 'codex';
-    const requestedSkills = Array.isArray(args.skills) ? args.skills : [];
-    let effectivePrompt = String(args.task || '');
-    let pinnedSkills = [];
-    if (requestedSkills.length > 0) {
-      try {
-        if (args.background) {
-          resolveSkills(cwd, requestedSkills);
-        } else {
-          const attached = attachPinnedSkillsToPrompt(cwd, effectivePrompt, requestedSkills, {
-            inlineSkillBody: Boolean(args.worktree),
-          });
-          effectivePrompt = attached.prompt;
-          pinnedSkills = attached.pinnedSkills;
-        }
-      } catch (err) {
-        return textResult(err?.message || String(err), { ok: false, error: err?.message || String(err) }, true);
-      }
-    }
-    if (args.background) {
-      const job = createJobRecord(
-        cwd,
-        { kind: 'rescue', agent, summary: String(args.task).slice(0, 140), params: { ...args, skills: requestedSkills } },
-        DATA_DIR,
-      );
-      const running = spawnBackgroundWorker({ cliScriptPath: CLI_PATH, cwd, jobId: job.jobId, dataDir: DATA_DIR });
+    const out = await controller.dispatch({
+      cwd,
+      prompt: String(args.task || ''),
+      title: String(args.task || '').slice(0, 72),
+      executor: agent,
+      kind: 'rescue',
+      sandbox: args.sandbox || 'workspace-write',
+      worktree: Boolean(args.worktree),
+      skills: Array.isArray(args.skills) ? args.skills : [],
+      resume: Boolean(args.resume),
+      sessionId: args.sessionId || '',
+      fresh: Boolean(args.fresh),
+      model: args.model || '',
+      effort: args.effort || '',
+      background: Boolean(args.background),
+    });
+    if (out.background || out.handoff) {
       return textResult(
-        `Started background rescue job \`${running.jobId}\` (${agent}${requestedSkills.length > 0 ? `, skills: ${requestedSkills.join(', ')}` : ''}).`,
-        { ok: true, background: true, job: running },
+        `Started tracked ${agent} rescue run \`${out.runId}\` (status: **${out.status}**). Watch live in **AC Monitor** or check \`ac_job_status(jobId="${out.runId}")\`.`,
+        out,
+        false,
       );
     }
-
-    const wsCfg = loadWorkspaceConfig(cwd, DATA_DIR);
-    let out;
-    if (agent === 'claude') {
-      const resumeId = args.fresh ? '' : args.sessionId || (args.resume ? wsCfg.lastClaudeSessionId : '');
-      out = await runClaudeHeadless({
-        cwd,
-        prompt: effectivePrompt,
-        role: args.sandbox === 'read-only' ? 'reviewer' : 'writer',
-        permissionMode: args.sandbox === 'read-only' ? 'plan' : 'acceptEdits',
-        model: args.model || '',
-        resumeSessionId: resumeId,
-        oauthProtected: wsCfg.oauthProtected,
-      });
-      if (out.sessionId) saveWorkspaceConfig(cwd, { lastClaudeSessionId: out.sessionId }, DATA_DIR);
-    } else {
-      const resumeId = args.fresh ? '' : args.sessionId || '';
-      out = await runCodexExec({
-        cwd,
-        prompt: effectivePrompt,
-        sandbox: args.sandbox || 'workspace-write',
-        approveForMe: args.sandbox !== 'read-only',
-        model: args.model || '',
-        effort: args.effort || '',
-        resumeSessionId: resumeId,
-        resumeLast: Boolean(!args.fresh && args.resume && !resumeId),
-        worktree: Boolean(args.worktree),
-        oauthProtected: wsCfg.oauthProtected,
-        role: args.sandbox === 'read-only' ? 'reviewer' : 'writer',
-      });
-      if (out.sessionId) saveWorkspaceConfig(cwd, { lastCodexSessionId: out.sessionId }, DATA_DIR);
-    }
-    if (pinnedSkills.length > 0) out.pinnedSkills = pinnedSkills;
-    const skillNote =
-      pinnedSkills.length > 0
-        ? `\n\nPinned skills: ${pinnedSkills.map((s) => `\`${s.qualifiedName}@${s.hash}\` (${(s.bytes / 1024).toFixed(1)} KiB)`).join(', ')}`
-        : '';
-    const resumeHint = out.sessionId
-      ? `\n\n---\nResume directly: \`${agent === 'codex' ? `codex resume ${out.sessionId}` : `claude --resume ${out.sessionId}`}\``
-      : '';
-    return textResult(`${out.output || out.stderr || '(no output)'}${skillNote}${resumeHint}`, out, !out.ok);
+    const resumeHint = out.threadId
+      ? `\n\n---\nRun ID: \`${out.runId}\` | Resume directly: \`${agent === 'codex' ? `codex resume ${out.threadId}` : `claude --resume ${out.threadId}`}\``
+      : `\n\n---\nRun ID: \`${out.runId}\``;
+    return textResult(`${out.output || out.error || '(no output)'}${resumeHint}`, out, !out.ok);
   }
 
   // --- Live Pane Controls ---
@@ -968,28 +1220,163 @@ async function executeTool(name, args = {}) {
     }
   }
 
-  // --- Background Jobs ---
+  // --- Background Jobs & Tracked Monitor Runs ---
   if (name === 'ac_job_status') {
+    if (args.jobId && String(args.jobId).startsWith('run-')) {
+      const run = controller.store.getRun(args.jobId);
+      if (!run) return textResult(`Run \`${args.jobId}\` not found.`, { ok: false }, true);
+      const pendingNote = run.pendingInteractions?.length
+        ? `\n- **Pending Interaction**: ${run.pendingInteractions.map((i) => `${i.interactionId} (${i.title})`).join(', ')}`
+        : '';
+      return textResult(
+        `- \`${run.runId}\` [**${run.status}** · ${run.estimatedProgress}%] (${run.executor}/${run.model || 'default'}): ${run.phaseLabel?.zh || run.phase}${pendingNote}`,
+        { ok: true, run },
+      );
+    }
+    const snap = controller.store.getSnapshot({ cwd, includeAllProjects: false });
+    const monitorRuns = (snap.runs || []).slice(0, 12);
     const jobs = listJobs(cwd, { limit: 20 }, DATA_DIR);
     const tasks = listOrchestrationTasks(cwd, { limit: 8 });
-    const filtered = args.jobId ? jobs.filter((j) => j.jobId === args.jobId) : jobs;
-    const summary =
-      filtered.length === 0
-        ? 'No matching AC background jobs.'
-        : filtered.map((j) => `- \`${j.jobId}\` [${j.status}] (${j.agent}/${j.kind}): ${j.summary}`).join('\n');
-    return textResult(summary, { ok: true, jobs: filtered, tasks });
+    const filteredJobs = args.jobId ? jobs.filter((j) => j.jobId === args.jobId) : jobs;
+    const lines = [
+      ...monitorRuns.map((r) => `- \`${r.runId}\` [${r.status} · ${r.estimatedProgress}%] (${r.executor}): ${r.title}`),
+      ...filteredJobs.map((j) => `- \`${j.jobId}\` [${j.status}] (${j.agent}/${j.kind}): ${j.summary}`),
+    ];
+    return textResult(lines.length ? lines.join('\n') : 'No matching AC runs or jobs.', { ok: true, runs: monitorRuns, jobs: filteredJobs, tasks });
   }
 
   if (name === 'ac_job_result') {
+    if (args.jobId && String(args.jobId).startsWith('run-')) {
+      const run = controller.store.getRun(args.jobId);
+      if (!run) return textResult(`Run \`${args.jobId}\` not found.`, { ok: false }, true);
+      return textResult(run.finalOutput || run.streamText || run.error || '(no output yet)', { ok: true, run });
+    }
     const data = readJobResult(cwd, args.jobId || '', DATA_DIR);
-    if (!data) return textResult('No matching AC job found.', { ok: false }, true);
+    if (!data) {
+      const latestRun = controller.store.getSnapshot({ cwd, includeAllProjects: false }).activeRun;
+      if (latestRun) {
+        return textResult(latestRun.finalOutput || latestRun.streamText || latestRun.error || '(no output)', { ok: true, run: latestRun });
+      }
+      return textResult('No matching AC job or run found.', { ok: false }, true);
+    }
     const md = data.result?.markdown || data.result?.output || data.logTail || JSON.stringify(data.result || data.job, null, 2);
     return textResult(md, { ok: true, ...data });
   }
 
   if (name === 'ac_job_cancel') {
+    if (args.jobId && String(args.jobId).startsWith('run-')) {
+      const out = await controller.cancelRun(args.jobId);
+      return textResult(out.ok ? `Cancelled run \`${args.jobId}\`.` : out.error, out, !out.ok);
+    }
     const out = cancelJob(cwd, args.jobId || '', DATA_DIR);
     return textResult(out.ok ? `Cancelled job \`${out.job?.jobId}\`.` : out.error, out, !out.ok);
+  }
+
+  // --- App-Only Hidden Visual Monitor Tools (0 LLM tokens!) ---
+  if (name === 'ac_app_quota') {
+    const quota = await controller.getQuota({ cwd: args.cwd || cwd, force: Boolean(args.force) });
+    return textResult('quota', quota, false);
+  }
+
+  if (name === 'ac_app_models') {
+    try {
+      const models = await controller.getModels({ cwd: args.cwd || cwd, force: Boolean(args.force) });
+      return textResult('models', models, false);
+    } catch (err) {
+      return textResult(err?.message || String(err), { ok: false, error: err?.message || String(err), models: [] }, true);
+    }
+  }
+
+  if (name === 'ac_app_settings') {
+    const settings = args.patch && typeof args.patch === 'object'
+      ? controller.store.updateSettings(args.patch)
+      : controller.store.getSettings();
+    return textResult('settings', { ok: true, settings }, false);
+  }
+
+  if (name === 'ac_app_action') {
+    const act = String(args.action || '');
+    try {
+      if (act === 'steer' || act === 'continue') {
+        const res = await controller.steerOrContinue(args.runId, args.text);
+        return textResult('ok', res, !res.ok);
+      }
+      if (act === 'answer') {
+        const res = controller.answerInteraction(args.runId, args.interactionId, {
+          decision: args.decision,
+          text: args.text,
+          answers: args.answers,
+        });
+        return textResult('ok', res, !res.ok);
+      }
+      if (act === 'cancel') {
+        const res = await controller.cancelRun(args.runId);
+        return textResult('ok', res, !res.ok);
+      }
+      if (act === 'save_handoff') {
+        const run = controller.store.getRun(args.runId);
+        if (!run) return textResult('找不到派单记录', { ok: false, error: '找不到派单记录' }, true);
+        const text = String(args.text || '');
+        if (!text.trim()) return textResult('引用内容不能为空', { ok: false, error: '引用内容不能为空' }, true);
+        const filePath = writeHandoffFile(run.cwd, 'monitor-quote', text);
+        return textResult(filePath, { ok: true, path: filePath }, false);
+      }
+      if (act === 'delete_run') {
+        const res = controller.store.deleteRun(args.runId);
+        return textResult('ok', res, !res.ok);
+      }
+      if (act === 'refresh_diff') {
+        const res = controller.refreshRunDiff(args.runId);
+        return textResult('ok', res, !res.ok);
+      }
+      if (act === 'add_comment') {
+        if (!controller.store.getRun(args.runId)) {
+          return textResult('找不到派单记录', { ok: false, error: '找不到派单记录' }, true);
+        }
+        const comment = controller.store.addReviewComment(args.runId, {
+          filePath: args.filePath,
+          line: args.line,
+          side: args.side || 'new',
+          text: args.text,
+        });
+        return textResult('ok', { ok: true, comment }, false);
+      }
+      if (act === 'delete_comment') {
+        controller.store.deleteReviewComment(args.runId, args.commentId);
+        return textResult('ok', { ok: true }, false);
+      }
+      if (act === 'rework_comments') {
+        const res = await controller.reworkFromReviewComments(args.runId, { extraNote: args.extraNote || '' });
+        return textResult('ok', res, !res.ok);
+      }
+      if (act === 'window_action') {
+        const res = await controller.handleWindowAction(args.runId, args.windowAction || 'compact');
+        return textResult('ok', res, !res.ok);
+      }
+      if (act === 'dispatch_quick') {
+        const res = await controller.dispatch({
+          cwd: args.cwd || cwd,
+          prompt: args.text || '',
+          executor: args.executor || '',
+          sandbox: args.sandbox || '',
+          worktree: Boolean(args.worktree),
+          background: true,
+        });
+        return textResult('ok', res, !res.ok);
+      }
+      if (act === 'telemetry') {
+        const tel = controller.store.readTelemetry({ days: Number(args.days || 7) });
+        return textResult('ok', { ok: true, telemetry: tel }, false);
+      }
+      if (act === 'health') {
+        const health = controller.getHealth();
+        const env = detectEnvironment();
+        return textResult('ok', { ok: true, health, env, cwd }, false);
+      }
+      return textResult(`Unsupported ac_app_action: ${act}`, { ok: false, error: `Unsupported action: ${act}` }, true);
+    } catch (err) {
+      return textResult(err?.message || String(err), { ok: false, error: err?.message || String(err) }, true);
+    }
   }
 
   // --- App-Only Hidden PTY Tools ---
@@ -1167,7 +1554,7 @@ async function handleRpc(msg) {
         },
         serverInfo: {
           name: 'ac-hub',
-          version: '0.2.0',
+          version: '0.3.0',
         },
       });
       return;
@@ -1193,11 +1580,29 @@ async function handleRpc(msg) {
 
     if (method === 'resources/list') {
       const meta = await getResourceMetadata();
+      const monitorMeta = {
+        ui: {
+          prefersBorder: false,
+          csp: {
+            connectDomains: [],
+            resourceDomains: [],
+            frameDomains: [],
+            baseUriDomains: [],
+          },
+        },
+      };
       sendResponse(id, {
         resources: [
           {
+            uri: MONITOR_URI,
+            name: 'AC Monitor',
+            description: 'Visual dispatch & live progress monitor for Codex (app-server), Claude Code, and 3-way Orchestration.',
+            mimeType: 'text/html;profile=mcp-app',
+            _meta: monitorMeta,
+          },
+          {
             uri: APP_URI,
-            name: 'AC Workbench',
+            name: 'AC Terminal',
             description: 'Dual-entrypoint BSP terminal workbench for live Codex TUI and Claude Code TUI.',
             mimeType: 'text/html;profile=mcp-app',
             _meta: meta,
@@ -1209,13 +1614,33 @@ async function handleRpc(msg) {
 
     if (method === 'resources/read') {
       const uri = params?.uri;
+      if (uri === MONITOR_URI) {
+        const htmlPath = process.env.AC_MONITOR_HTML || path.join(PLUGIN_ROOT, 'runtime', 'ui', 'monitor-app.html');
+        const html = fs.readFileSync(htmlPath, 'utf8');
+        sendResponse(id, {
+          contents: [
+            {
+              uri: MONITOR_URI,
+              mimeType: 'text/html;profile=mcp-app',
+              text: html,
+              _meta: {
+                ui: {
+                  prefersBorder: false,
+                  csp: { connectDomains: [], resourceDomains: [], frameDomains: [], baseUriDomains: [] },
+                },
+              },
+            },
+          ],
+        });
+        return;
+      }
       if (uri !== APP_URI) {
         sendError(id, -32602, `Unknown resource URI: ${uri}`);
         return;
       }
       const htmlPath = process.env.AC_APP_HTML || path.join(PLUGIN_ROOT, 'runtime', 'ui', 'global-app.html');
       const html = fs.readFileSync(htmlPath, 'utf8');
-      const meta = await getResourceMetadata();
+      const meta = await getResourceMetadata({ allowSpawn: true });
       sendResponse(id, {
         contents: [
           {

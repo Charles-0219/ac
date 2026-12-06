@@ -1,10 +1,15 @@
-# AC — Antigravity + Codex TUI + Claude Code TUI 工作台与三端自动编排插件
+# AC v0.3.0 — Antigravity × Codex App-Server 可视化监控 + Claude Code 工作台与三端自动编排插件
 
-> **English Overview**: **AC** is an open-source, zero-native-compile Google Antigravity plugin that embeds live **Codex TUI** and **Claude Code TUI** directly inside Antigravity in a **unified dual-entrypoint MCP App BSP terminal workbench** (Full-Page Left Sidebar `global` + Right `aux_pane` sharing the same persistent PTY daemon), paired with an AGY-led **dynamic 3-way orchestrator** (`Plan → Impl → Redacted Adversarial Review → Auto-Repair`, plus parallel **Dual-Worktree Race**), **OAuth subscription protection**, and **non-invasive session hooks**. Inspired by OpenAI's [`codex-plugin-cc`](https://github.com/openai/codex-plugin-cc) and Antigravity's native MCP-App architecture.
+> **English Overview**: **AC v0.3.0** is an open-source, zero-native-compile Google Antigravity plugin that pairs an official **`codex app-server --stdio` Visual Monitor (`AC Monitor`)** — with sticky multi-color spark progress bars, live commands, syntax-highlighted Diff with inline PR-style review comments, official 5h/7d Codex quota ring, and mid-turn Steer — alongside the live **Codex TUI + Claude Code TUI BSP terminal workbench (`AC Terminal`)**, an AGY-led **dynamic 3-way orchestrator** (`Plan → Impl → Redacted Adversarial Review → Auto-Repair`, plus parallel **Dual-Worktree Race**), **APFS CoW-warmed worktrees**, **OAuth subscription protection**, and **non-invasive session hooks**. Inspired by OpenAI's [`codex-plugin-cc`](https://github.com/openai/codex-plugin-cc) and Antigravity's native MCP-App architecture.
 
 ---
 
 ## 核心特性
+
+- **AC Monitor 可视化监控面板 (`ac_open_panel` — v0.3.0 新增)**
+  - **官方 `codex app-server --stdio` 双向控制面**：通过标准 JSON-RPC 流式追踪任务阶段、命令执行、文件 Diff、Token 缓存命中率与官方 5h / 7d 额度环（`account/rateLimits/read`）；支持自动继承 `~/.codex/config.toml` 的 `model` / `model_reasoning_effort` / `model_provider`（第三方兼容 Provider 下自动优雅降级额度显示）。
+  - **全功能可视化交互**：Warm Paper / Dark Scroll 双主题吸顶彩虹进度条、实时命令折叠与耗时显示、安全无 XSS 的 Markdown + 表格 + 数学公式渲染、红绿语法高亮代码 Diff 与行内评审批注一键打回返工、运行中 `ac_steer` 中途纠偏（`turn/steer`）、待审批/提问交互卡片（`ac_reply`）、会话健康度检查（压缩上下文 / 分叉线程 / 引用回主对话或落盘交接）与 7 日遥测统计。
+  - **双入口无缝切换**：右侧辅助栏与左侧全页均提供 **AC Monitor**（`ac_open_panel`）与原生 **AC Terminal**（`ac_open_terminal`）两个独立 SEP-1865 MCP App 入口。
 
 - **双入口统一活体工作台 (`Global` + `Aux Pane` MCP App)**
   - **左侧边栏全页 (`global`)**：占满主画布的宽屏 BSP 多窗格工作台（默认可并排运行 `Claude Code TUI | Codex TUI | Shell`）。
@@ -20,8 +25,8 @@
 - **按任务非侵入式 Skill 共享与快照固定 (`skills?: string[]`)**
   - `ac_pane_send`、`ac_rescue`、`ac_orchestrate` 均支持按任务挂载 Skill（如 `skills: ["demolab/gemini-frontend-design"]`），按白名单优先级（项目 `.agents/skills` → 个人 `~/.agents/skills` → 已启用插件 → 内置）解析并支持 `<namespace>/<name>` 同名消歧。
   - 派单时将 `SKILL.md` 及轻量 `references/` 打包成 SHA-256 去重快照写入目标工作区 / Worktree 的 `.ac/handoffs/skills/`，天然穿透 Codex/Claude 沙箱边界、保证 `dual-worktree-race` 双端读到同一版本，且不污染全局 `~/.claude` / `~/.codex` 配置。
-- **共享工作区 + 一键隔离 Git Worktree**
-  - 默认共享目录带「单写者冲突提醒 + 只读审查者」保护；一键创建的独立 Worktree 自动**携带当前未提交脏改动**、同步 `.env` / `.worktreeinclude`、禁用共享 `git stash`，并支持一键合回主分支与清理。
+- **共享工作区 + 一键隔离 Git Worktree（含 APFS CoW / Reflink 秒级预热）**
+  - 默认共享目录带「单写者冲突提醒 + 只读审查者」保护；一键创建的独立 Worktree 自动**携带当前未提交脏改动**、同步 `.env` / `.worktreeinclude`、通过 macOS APFS `cp -cR` / Linux `cp --reflink=always` 秒级零拷贝预热被忽略的 `node_modules` / `.venv`、禁用共享 `git stash`，并支持一键合回主分支与清理。
 - **OAuth 订阅保护 + 非侵入式会话 Hook**
   - 默认在托管 PTY 中剥离环境里杂散的 `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`，防止绕过你的 Claude Pro/Max 或 ChatGPT Plus/Pro 订阅误走 API 扣费（顶栏可一键切换）。
   - Claude 通过行内 `--settings` 临时注入 HTTP Hooks，Codex 通过 `-c` + JSONL Rollout 追踪，**绝不修改你的全局 `~/.claude/settings.json` 与 `~/.codex/config.toml`**。
@@ -113,7 +118,7 @@ agy+codex/
     ├── plugin.json
     ├── mcp_config.json         # ac-hub MCP Server (Global + Aux MCP App + 编排工具)
     ├── hooks.json              # SessionStart + 可选 Stop Review Gate
-    ├── runtime/                # mcp-server.mjs, daemon.mjs, cli.mjs, pty_bridge.py, hooks/, ui/global-app.html
+    ├── runtime/                # mcp-server.mjs, daemon.mjs, cli.mjs, pty_bridge.py, lib/, hooks/, ui/{monitor-app,global-app}.html
     ├── skills/                 # 7 个核心技能 (ac-orchestrate / ac-panel / ac-review / ...)
     ├── agents/                 # 3 个专属子代理 (ac-codex-rescue / ac-claude-worker / ac-adversarial-reviewer)
     ├── prompts/ & schemas/     # 去锚定对抗审查、赛马评审、Stop 门禁与强类型 JSON Schema

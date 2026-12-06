@@ -1,0 +1,3054 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AC Monitor — Antigravity × Codex × Claude</title>
+<style>
+  /* ================= THEME TOKENS: WARM EDITORIAL PAPER & DARK SCROLL ================= */
+  :root,
+  [data-theme="light"] {
+    --bg-canvas: #faf8f4;
+    --bg-sidebar: #f4f1ea;
+    --bg-surface: #ffffff;
+    --bg-inset: #f6f3ec;
+    --bg-hover: #efeae0;
+    --bg-sticky: rgba(255, 254, 250, 0.92);
+
+    --ink-primary: #24201b;
+    --ink-secondary: #645c52;
+    --ink-muted: #938a7e;
+    --ink-inverse: #ffffff;
+
+    --border-soft: #e6dfd4;
+    --border-strong: #d5cbbd;
+    --border-codex: #d9936d;
+    --border-claude: #7aa3b5;
+    --border-orch: #9b82c9;
+
+    --codex-accent: #c96442;
+    --codex-accent-2: #e69249;
+    --codex-accent-3: #f6cf86;
+    --codex-soft: #fdf2ea;
+
+    --claude-accent: #3a6678;
+    --claude-accent-2: #5893a8;
+    --claude-accent-3: #9bd0e0;
+    --claude-soft: #ecf4f7;
+
+    --orch-accent: #6c55a3;
+    --orch-soft: #f2eef9;
+
+    --ok-bg: #e7f4ee;
+    --ok-ink: #1f6b4b;
+    --warn-bg: #fbf0e3;
+    --warn-ink: #a85427;
+    --err-bg: #fdeceb;
+    --err-ink: #b83b32;
+
+    --diff-add-bg: #eaf6ef;
+    --diff-add-ink: #1b5e3f;
+    --diff-del-bg: #fdeeed;
+    --diff-del-ink: #a53028;
+    --diff-hunk-bg: #f1ede5;
+    --diff-hunk-ink: #6a6156;
+
+    --shadow-card: 0 2px 12px rgba(130, 92, 54, 0.06);
+    --shadow-float: 0 8px 28px rgba(45, 33, 21, 0.12);
+
+    --ac-font-sans: var(--font-sans, -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Inter", system-ui, sans-serif);
+    --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  }
+
+  [data-theme="dark"] {
+    --bg-canvas: #171614;
+    --bg-sidebar: #1d1b18;
+    --bg-surface: #22201c;
+    --bg-inset: #2a2722;
+    --bg-hover: #302c26;
+    --bg-sticky: rgba(34, 32, 28, 0.93);
+
+    --ink-primary: #f2ede4;
+    --ink-secondary: #afa698;
+    --ink-muted: #7c7468;
+    --ink-inverse: #171614;
+
+    --border-soft: #332f29;
+    --border-strong: #464037;
+    --border-codex: #b86644;
+    --border-claude: #4c8196;
+    --border-orch: #846db8;
+
+    --codex-accent: #df7750;
+    --codex-accent-2: #f0a454;
+    --codex-accent-3: #fce29c;
+    --codex-soft: rgba(223, 119, 80, 0.14);
+
+    --claude-accent: #5fa0b8;
+    --claude-accent-2: #7ec2d9;
+    --claude-accent-3: #b3e1ef;
+    --claude-soft: rgba(95, 160, 184, 0.14);
+
+    --orch-accent: #9a82d4;
+    --orch-soft: rgba(154, 130, 212, 0.15);
+
+    --ok-bg: rgba(46, 158, 107, 0.16);
+    --ok-ink: #6bd3a1;
+    --warn-bg: rgba(235, 152, 68, 0.16);
+    --warn-ink: #f3b16e;
+    --err-bg: rgba(224, 82, 74, 0.16);
+    --err-ink: #f28b84;
+
+    --diff-add-bg: rgba(46, 158, 107, 0.14);
+    --diff-add-ink: #84e1b4;
+    --diff-del-bg: rgba(224, 82, 74, 0.14);
+    --diff-del-ink: #f59c96;
+    --diff-hunk-bg: #292621;
+    --diff-hunk-ink: #a2998b;
+
+    --shadow-card: 0 2px 14px rgba(0, 0, 0, 0.28);
+    --shadow-float: 0 10px 32px rgba(0, 0, 0, 0.45);
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%; width: 100%;
+    background: var(--bg-canvas); color: var(--ink-primary);
+    font-family: var(--ac-font-sans); font-size: 13px; line-height: 1.5;
+    -webkit-font-smoothing: antialiased; overflow: hidden;
+  }
+
+  /* ================= LAYOUT SHELL ================= */
+  .app-shell { display: flex; flex-direction: column; height: 100vh; max-height: 100vh; width: 100vw; overflow: hidden; }
+  .topbar {
+    flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between;
+    gap: 8px; padding: 8px 12px; min-height: 46px;
+    background: var(--bg-canvas); border-bottom: 1px solid var(--border-soft);
+    z-index: 30;
+  }
+  .topbar-left, .topbar-mid, .topbar-right { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .topbar-mid { flex: 1 1 auto; justify-content: flex-start; flex-wrap: nowrap; overflow: hidden; }
+
+  .brand { display: flex; align-items: center; gap: 8px; flex-shrink: 0; padding-right: 6px; }
+  .brand-icons { display: inline-flex; align-items: center; }
+  .brand-badge {
+    width: 26px; height: 26px; border-radius: 50%;
+    background: var(--bg-surface); border: 1px solid var(--border-soft);
+    display: inline-flex; align-items: center; justify-content: center;
+    box-shadow: 0 1px 4px rgba(45, 33, 21, 0.08);
+    flex-shrink: 0;
+  }
+  .brand-badge + .brand-badge { margin-left: -6px; }
+  .brand-badge-agy { background: var(--bg-surface); }
+  .brand-badge-codex { color: var(--ink-primary); }
+  .agy-mini-badge {
+    width: 22px; height: 22px; border-radius: 50%;
+    background: var(--bg-surface); border: 1px solid var(--border-soft);
+    display: inline-flex; align-items: center; justify-content: center;
+    flex-shrink: 0;
+  }
+  .inline-ico { width: 13px; height: 13px; flex-shrink: 0; display: inline-block; vertical-align: -2px; }
+  .brand-title { font-weight: 700; font-size: 13.5px; letter-spacing: -0.01em; white-space: nowrap; }
+  .brand-sub { font-size: 10.5px; color: var(--ink-muted); line-height: 1.1; white-space: nowrap; }
+
+  .label-quiet { font-size: 11.5px; color: var(--ink-secondary); white-space: nowrap; }
+
+  /* Segmented Executor Switcher */
+  .seg-pill {
+    display: inline-flex; align-items: center; padding: 2px;
+    background: var(--bg-inset); border: 1px solid var(--border-soft);
+    border-radius: 999px; gap: 2px; flex-shrink: 0;
+  }
+  .seg-btn {
+    border: 0; background: transparent; color: var(--ink-secondary);
+    font-family: inherit; font-size: 11.5px; font-weight: 600;
+    padding: 4px 10px; border-radius: 999px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 4px;
+    transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+    white-space: nowrap;
+  }
+  .seg-btn:hover { color: var(--ink-primary); }
+  .seg-btn.active-codex { background: var(--codex-accent); color: #fff; box-shadow: 0 1px 4px rgba(201, 100, 66, 0.32); }
+  .seg-btn.active-claude { background: var(--claude-accent); color: #fff; box-shadow: 0 1px 4px rgba(58, 102, 120, 0.32); }
+  .seg-btn.active-auto { background: var(--orch-accent); color: #fff; box-shadow: 0 1px 4px rgba(108, 85, 163, 0.32); }
+
+  /* Codex Fast Spark Toggle */
+  .fast-wrap { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .fast-switch {
+    position: relative; width: 42px; height: 22px; border-radius: 999px;
+    border: 1px solid var(--border-strong); background: var(--bg-inset);
+    cursor: pointer; transition: background 0.2s ease, border-color 0.2s ease;
+    padding: 0; display: inline-flex; align-items: center;
+  }
+  .fast-switch.on {
+    background: linear-gradient(90deg, var(--codex-accent), var(--codex-accent-2));
+    border-color: var(--codex-accent);
+  }
+  .fast-switch::after {
+    content: ""; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px;
+    border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+    transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .fast-switch.on::after { transform: translateX(20px); }
+  .fast-sparks {
+    position: absolute; left: 6px; top: 5px; width: 12px; height: 10px;
+    opacity: 0; transition: opacity 0.2s; pointer-events: none;
+  }
+  .fast-switch.on .fast-sparks { opacity: 1; }
+
+  .pill-btn {
+    border: 1px solid var(--border-soft); background: var(--bg-surface); color: var(--ink-secondary);
+    font-family: inherit; font-size: 11px; font-weight: 500;
+    padding: 3px 8px; border-radius: 999px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
+    transition: background 0.15s, border-color 0.15s, color 0.15s;
+  }
+  .pill-btn:hover { background: var(--bg-hover); color: var(--ink-primary); border-color: var(--border-strong); }
+  .pill-btn.active { border-color: var(--codex-accent); color: var(--codex-accent); background: var(--codex-soft); }
+
+  .icon-btn {
+    width: 28px; height: 28px; border-radius: 8px; border: 1px solid transparent;
+    background: transparent; color: var(--ink-secondary); cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+    transition: background 0.15s, color 0.15s, border-color 0.15s;
+  }
+  .icon-btn:hover { background: var(--bg-hover); color: var(--ink-primary); }
+  .icon-btn.circle { border-radius: 50%; background: var(--ink-primary); color: var(--ink-inverse); width: 24px; height: 24px; }
+  .icon-btn.circle:hover { opacity: 0.88; }
+
+  /* Official Quota Ring Widget (28px) */
+  .quota-btn {
+    position: relative; display: inline-flex; align-items: center; gap: 5px;
+    padding: 2px 7px 2px 3px; border-radius: 999px;
+    border: 1px solid var(--border-soft); background: var(--bg-surface);
+    color: var(--ink-primary); cursor: pointer; font-family: inherit;
+    font-size: 11px; font-weight: 600; flex-shrink: 0;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .quota-btn:hover { border-color: var(--border-strong); background: var(--bg-hover); }
+  .quota-ring { width: 22px; height: 22px; transform: rotate(-90deg); }
+  .quota-ring-track { fill: none; stroke: var(--border-soft); stroke-width: 3; }
+  .quota-ring-fill { fill: none; stroke-width: 3; stroke-linecap: round; transition: stroke-dashoffset 0.5s ease; }
+
+  .sync-pill { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--ink-secondary); white-space: nowrap; }
+  .sync-dot { width: 7px; height: 7px; border-radius: 50%; background: #2c9a68; flex-shrink: 0; }
+  .sync-dot.busy { background: var(--codex-accent); animation: pulseDot 1.4s infinite; }
+  .sync-dot.offline { background: var(--ink-muted); }
+
+  /* ================= BODY: SIDEBAR + STAGE ================= */
+  .workspace { flex: 1 1 auto; display: flex; min-height: 0; min-width: 0; overflow: hidden; }
+
+  .sidebar {
+    width: 244px; flex: 0 0 244px; background: var(--bg-sidebar);
+    border-right: 1px solid var(--border-soft);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .sidebar-nav {
+    display: flex; padding: 8px 10px 6px; gap: 4px; border-bottom: 1px solid var(--border-soft);
+  }
+  .nav-tab {
+    flex: 1; border: 0; background: transparent; color: var(--ink-secondary);
+    font-family: inherit; font-size: 11.5px; font-weight: 600;
+    padding: 5px 6px; border-radius: 7px; cursor: pointer; transition: all 0.15s;
+  }
+  .nav-tab:hover { background: var(--bg-hover); color: var(--ink-primary); }
+  .nav-tab.active { background: var(--bg-surface); color: var(--ink-primary); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06); }
+
+  .sidebar-search { padding: 8px 10px; }
+  .search-input {
+    width: 100%; border: 1px solid var(--border-soft); background: var(--bg-surface);
+    color: var(--ink-primary); border-radius: 9px; padding: 6px 10px;
+    font-family: inherit; font-size: 12px; outline: none;
+  }
+  .search-input:focus { border-color: var(--codex-accent); }
+
+  .sidebar-list { flex: 1 1 auto; overflow-y: auto; padding: 4px 8px 12px; }
+  .group-header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 6px 6px 4px; font-size: 11.5px; font-weight: 600; color: var(--ink-secondary);
+    cursor: pointer; user-select: none;
+  }
+  .group-count {
+    font-size: 10.5px; color: var(--ink-muted); display: inline-flex; align-items: center; gap: 5px;
+  }
+  .run-item {
+    position: relative; padding: 8px 9px; border-radius: 10px; cursor: pointer;
+    margin-bottom: 4px; border: 1px solid transparent; transition: all 0.14s ease;
+  }
+  .run-item:hover { background: var(--bg-hover); }
+  .run-item.selected { background: var(--bg-surface); border-color: var(--border-soft); box-shadow: var(--shadow-card); }
+  .run-item-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .run-item-title {
+    font-size: 12px; font-weight: 600; color: var(--ink-primary);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1;
+  }
+  .run-item-meta {
+    display: flex; align-items: center; gap: 5px; margin-top: 3px;
+    font-size: 10.5px; color: var(--ink-muted); font-family: var(--font-mono);
+  }
+  .status-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+  .status-dot.running { background: var(--codex-accent); animation: pulseDot 1.3s infinite; }
+  .status-dot.running-claude { background: var(--claude-accent); animation: pulseDot 1.3s infinite; }
+  .status-dot.waiting_user { background: #e08d28; animation: pulseDot 0.9s infinite; }
+  .status-dot.completed { background: #2c9a68; }
+  .status-dot.failed, .status-dot.cancelled { background: var(--err-ink); }
+
+  .sidebar-footer {
+    padding: 8px 10px; border-top: 1px solid var(--border-soft);
+    display: flex; gap: 6px;
+  }
+  .btn-primary {
+    border: 0; background: var(--codex-accent); color: #fff;
+    font-family: inherit; font-size: 12px; font-weight: 600;
+    padding: 6px 12px; border-radius: 8px; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+    transition: opacity 0.15s, transform 0.1s;
+  }
+  .btn-primary:hover { opacity: 0.92; }
+  .btn-primary:active { transform: scale(0.98); }
+  .btn-primary.claude { background: var(--claude-accent); }
+  .btn-primary.orch { background: var(--orch-accent); }
+  .btn-danger {
+    border: 1px solid var(--err-ink); background: var(--err-bg); color: var(--err-ink);
+    font-family: inherit; font-size: 11.5px; font-weight: 600;
+    padding: 5px 10px; border-radius: 8px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 4px;
+  }
+  .btn-danger:hover { filter: brightness(0.96); }
+  .btn-ghost {
+    border: 1px solid var(--border-soft); background: var(--bg-surface); color: var(--ink-primary);
+    font-family: inherit; font-size: 11.5px; font-weight: 500;
+    padding: 5px 10px; border-radius: 8px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 4px;
+  }
+  .btn-ghost:hover { background: var(--bg-hover); border-color: var(--border-strong); }
+
+  /* ================= MAIN STAGE ================= */
+  .stage-wrap { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
+  .stage-scroll { flex: 1 1 auto; min-height: 0; min-width: 0; overflow-y: auto; padding: 14px 18px 24px; scroll-behavior: smooth; }
+  .stage-inner { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+
+  /* Narrow Collapsible Dispatch Strip (matches Screenshot 2!) */
+  .narrow-dispatch-bar {
+    width: 100%; color: var(--ink-primary); text-align: left;
+    display: none; align-items: center; justify-content: space-between; gap: 8px;
+    background: var(--bg-inset); border: 1px solid var(--border-soft);
+    border-radius: 12px; padding: 8px 12px; cursor: pointer;
+  }
+  .narrow-dispatch-title {
+    display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600;
+    min-width: 0; flex: 1;
+  }
+  .narrow-dispatch-title span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .round-chip { font-size: 11px; color: var(--ink-muted); display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0; }
+
+  /* Antigravity Right-Aligned Dispatch Bubble (Screenshot 1!) */
+  .agy-bubble-row { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+  .agy-bubble-meta { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ink-muted); }
+  .agy-round-tag {
+    background: var(--bg-inset); border: 1px solid var(--border-soft);
+    padding: 1px 7px; border-radius: 6px; color: var(--ink-secondary); font-weight: 500;
+  }
+  .agy-bubble {
+    max-width: 82%; background: var(--bg-inset); border: 1px solid var(--border-soft);
+    border-radius: 14px 14px 4px 14px; padding: 10px 14px;
+    font-size: 13px; color: var(--ink-primary); white-space: pre-wrap; word-break: break-word;
+  }
+
+  /* Executor Row Header */
+  .exec-header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .exec-avatar {
+    width: 26px; height: 26px; border-radius: 50%; background: var(--bg-surface);
+    border: 1px solid var(--border-soft); display: inline-flex; align-items: center; justify-content: center;
+    flex-shrink: 0;
+  }
+  .exec-name { font-weight: 700; font-size: 13px; }
+  .exec-model { font-size: 11.5px; color: var(--ink-secondary); font-family: var(--font-mono); }
+  .state-badge {
+    font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px;
+    display: inline-flex; align-items: center; gap: 4px;
+  }
+  .state-badge.running { background: var(--codex-soft); color: var(--codex-accent); }
+  .state-badge.running-claude { background: var(--claude-soft); color: var(--claude-accent); }
+  .state-badge.running-orch { background: var(--orch-soft); color: var(--orch-accent); }
+  .state-badge.waiting_user { background: var(--warn-bg); color: var(--warn-ink); }
+  .state-badge.completed { background: var(--ok-bg); color: var(--ok-ink); }
+  .state-badge.failed, .state-badge.cancelled { background: var(--err-bg); color: var(--err-ink); }
+
+  /* ================= SIGNATURE STICKY PROGRESS CARD ================= */
+  .progress-card {
+    background: var(--bg-surface);
+    border: 1.5px solid var(--border-codex);
+    border-radius: 14px;
+    box-shadow: var(--shadow-card);
+    overflow: visible;
+    transition: border-color 0.25s ease;
+  }
+  .progress-card.theme-claude { border-color: var(--border-claude); }
+  .progress-card.theme-orchestrate { border-color: var(--border-orch); }
+  .progress-card.state-completed { border-color: var(--border-soft); }
+  .progress-card.state-failed { border-color: var(--err-ink); }
+
+  .progress-sticky {
+    position: sticky; top: 0; z-index: 20;
+    background: var(--bg-sticky);
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    padding: 11px 14px 10px;
+    border-radius: 12.5px 12.5px 0 0;
+    border-bottom: 1px solid var(--border-soft);
+  }
+  .progress-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .progress-stage { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; min-width: 0; }
+  .progress-stage-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .progress-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .elapsed-timer {
+    font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums;
+    color: var(--codex-accent);
+  }
+  .progress-card.theme-claude .elapsed-timer { color: var(--claude-accent); }
+  .progress-card.theme-orchestrate .elapsed-timer { color: var(--orch-accent); }
+  .progress-card.state-completed .elapsed-timer { color: var(--ok-ink); }
+
+  /* Glowing Multi-Color Spark Progress Bar */
+  .spark-track {
+    position: relative; width: 100%; height: 6px; border-radius: 999px;
+    background: var(--bg-inset); overflow: hidden;
+  }
+  .spark-fill {
+    position: relative; height: 100%; border-radius: 999px;
+    background: linear-gradient(90deg, var(--codex-accent), var(--codex-accent-2) 60%, var(--codex-accent-3));
+    transition: width 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+    box-shadow: 0 0 10px rgba(230, 146, 73, 0.45);
+  }
+  .progress-card.theme-claude .spark-fill {
+    background: linear-gradient(90deg, var(--claude-accent), var(--claude-accent-2) 65%, var(--claude-accent-3));
+    box-shadow: 0 0 10px rgba(88, 147, 168, 0.42);
+  }
+  .progress-card.theme-orchestrate .spark-fill {
+    background: linear-gradient(90deg, var(--orch-accent), var(--codex-accent) 55%, var(--codex-accent-3));
+    box-shadow: 0 0 10px rgba(154, 130, 212, 0.4);
+  }
+  .progress-card.state-completed .spark-fill {
+    background: linear-gradient(90deg, #27885c, #49b884);
+    box-shadow: none;
+  }
+  .progress-card.state-failed .spark-fill,
+  .progress-card.state-cancelled .spark-fill {
+    background: var(--err-ink); box-shadow: none;
+  }
+  .spark-fill.active::after {
+    content: ""; position: absolute; inset: 0;
+    background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.65) 50%, transparent 100%);
+    transform: translateX(-100%);
+    animation: sparkSweep 1.7s ease-in-out infinite;
+  }
+
+  /* Card Sub-Tabs */
+  .card-tabs {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 6px 14px 0; border-bottom: 1px solid var(--border-soft); gap: 8px;
+    background: var(--bg-surface);
+  }
+  .card-tab-list { display: flex; gap: 4px; }
+  .card-tab {
+    border: 0; background: transparent; color: var(--ink-secondary);
+    font-family: inherit; font-size: 11.5px; font-weight: 600;
+    padding: 6px 9px; cursor: pointer; border-bottom: 2px solid transparent;
+    display: inline-flex; align-items: center; gap: 5px;
+  }
+  .card-tab.active { color: var(--ink-primary); border-bottom-color: var(--codex-accent); }
+  .progress-card.theme-claude .card-tab.active { border-bottom-color: var(--claude-accent); }
+  .count-pill {
+    font-size: 10px; padding: 0 5px; border-radius: 999px;
+    background: var(--bg-inset); color: var(--ink-secondary);
+  }
+
+  .card-body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 9px; }
+
+  /* Thought Bubble inside card */
+  .thought-box {
+    background: var(--bg-inset); border: 1px solid var(--border-soft);
+    border-radius: 10px; padding: 9px 12px; font-size: 12.5px; color: var(--ink-secondary);
+    display: flex; gap: 8px; align-items: flex-start;
+  }
+
+  /* Command Execution Rows (matches Screenshots 1 & 2!) */
+  .cmd-card {
+    background: var(--bg-surface); border: 1px solid var(--border-soft);
+    border-radius: 10px; overflow: hidden; transition: border-color 0.15s;
+  }
+  .cmd-card:hover { border-color: var(--border-strong); }
+  .cmd-head {
+    width: 100%; border: 0; background: transparent; text-align: left;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 8px 11px; cursor: pointer; user-select: none;
+  }
+  .cmd-left { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1; }
+  .cmd-prompt { color: var(--ink-muted); font-family: var(--font-mono); font-weight: 700; flex-shrink: 0; }
+  .cmd-prefix { font-size: 12px; color: var(--ink-secondary); flex-shrink: 0; }
+  .cmd-text {
+    font-family: var(--font-mono); font-size: 12px; color: var(--ink-primary);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .cmd-pill {
+    font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px;
+    white-space: nowrap; flex-shrink: 0; font-variant-numeric: tabular-nums;
+  }
+  .cmd-pill.ok { background: var(--ok-bg); color: var(--ok-ink); }
+  .cmd-pill.running { background: var(--warn-bg); color: var(--warn-ink); }
+  .cmd-pill.err { background: var(--err-bg); color: var(--err-ink); }
+
+  /* Inline Sub-Progress Bar on Active Command */
+  .cmd-subbar {
+    height: 3px; width: 100%; background: var(--bg-inset); overflow: hidden; position: relative;
+  }
+  .cmd-subbar-fill {
+    position: absolute; top: 0; bottom: 0; width: 38%; border-radius: 999px;
+    background: linear-gradient(90deg, var(--codex-accent), var(--codex-accent-2));
+    animation: indeterminateSlide 1.5s ease-in-out infinite;
+  }
+  .progress-card.theme-claude .cmd-subbar-fill {
+    background: linear-gradient(90deg, var(--claude-accent), var(--claude-accent-2));
+  }
+
+  .cmd-output {
+    border-top: 1px solid var(--border-soft); background: var(--bg-inset);
+    padding: 9px 11px; font-family: var(--font-mono); font-size: 11.5px;
+    color: var(--ink-secondary); white-space: pre-wrap; word-break: break-word;
+    max-height: 260px; overflow-y: auto;
+  }
+
+  /* Steer / Reply Note Row */
+  .steer-row {
+    background: var(--codex-soft); border: 1px dashed var(--border-codex);
+    border-radius: 10px; padding: 8px 11px; font-size: 12px;
+  }
+  .steer-row-title { font-weight: 700; color: var(--codex-accent); font-size: 11px; margin-bottom: 2px; }
+
+  /* Pending Interaction / Approval Card */
+  .interaction-card {
+    background: var(--warn-bg); border: 1.5px solid var(--codex-accent);
+    border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px;
+  }
+  .interaction-title { font-weight: 700; font-size: 12.5px; color: var(--warn-ink); display: flex; align-items: center; gap: 6px; }
+  .interaction-cmd {
+    font-family: var(--font-mono); font-size: 11.5px; background: var(--bg-surface);
+    border: 1px solid var(--border-soft); border-radius: 8px; padding: 7px 10px; word-break: break-all;
+  }
+  .interaction-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+  /* ================= DIFF VIEWER + INLINE REVIEW COMMENTS ================= */
+  .diff-file { border: 1px solid var(--border-soft); border-radius: 10px; overflow: hidden; background: var(--bg-surface); }
+  .diff-file-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 7px 10px; background: var(--bg-inset); border-bottom: 1px solid var(--border-soft);
+    font-family: var(--font-mono); font-size: 11.5px;
+  }
+  .diff-stats { display: inline-flex; gap: 6px; font-weight: 700; font-size: 11px; }
+  .diff-add-num { color: var(--ok-ink); }
+  .diff-del-num { color: var(--err-ink); }
+  .diff-lines { overflow-x: auto; font-family: var(--font-mono); font-size: 11.5px; line-height: 1.48; max-height: 360px; overflow-y: auto; }
+  .diff-line { display: flex; align-items: stretch; padding: 0 8px 0 0; position: relative; }
+  .diff-line.add { background: var(--diff-add-bg); color: var(--diff-add-ink); }
+  .diff-line.del { background: var(--diff-del-bg); color: var(--diff-del-ink); }
+  .diff-line.hunk { background: var(--diff-hunk-bg); color: var(--diff-hunk-ink); font-weight: 600; }
+  .diff-ln {
+    width: 40px; flex: 0 0 40px; text-align: right; padding: 0 6px;
+    color: var(--ink-muted); user-select: none; font-size: 10.5px; border-right: 1px solid var(--border-soft);
+  }
+  .diff-code { flex: 1; padding: 0 8px; white-space: pre; }
+  .diff-add-cmt {
+    opacity: 0; border: 0; background: var(--codex-accent); color: #fff;
+    font-size: 10px; font-weight: 700; border-radius: 5px; padding: 1px 6px; cursor: pointer;
+    margin: 1px 4px; transition: opacity 0.12s;
+  }
+  .diff-line:hover .diff-add-cmt { opacity: 1; }
+  .inline-cmt {
+    background: var(--codex-soft); border-top: 1px solid var(--border-codex); border-bottom: 1px solid var(--border-codex);
+    padding: 7px 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    font-family: var(--ac-font-sans); font-size: 12px;
+  }
+  .rework-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    background: var(--codex-soft); border: 1px solid var(--border-codex);
+    border-radius: 10px; padding: 8px 12px;
+  }
+
+  /* Streaming Summary & Footer */
+  .summary-box {
+    font-size: 13px; color: var(--ink-primary); line-height: 1.6;
+    min-width: 0; padding: 12px 14px; overflow-x: auto; overflow-wrap: anywhere;
+    background: var(--bg-surface); border: 1px solid var(--border-soft); border-radius: 12px;
+  }
+  .summary-box > :first-child { margin-top: 0; }
+  .summary-box > :last-child { margin-bottom: 0; }
+  .summary-box p, .summary-box ul, .summary-box ol, .summary-box blockquote,
+  .summary-box pre, .summary-box .md-table, .summary-box hr { margin: .65em 0; }
+  .summary-box h1, .summary-box h2, .summary-box h3, .summary-box h4 { margin: .9em 0 .35em; line-height: 1.35; }
+  .summary-box ul, .summary-box ol { padding-left: 1.6em; }
+  .summary-box blockquote { border-left: 3px solid var(--border-strong); padding: 0 .75em; color: var(--ink-secondary); }
+  .summary-box hr { border: 0; border-top: 1px solid var(--border-soft); }
+  .summary-box code { font-family: var(--font-mono); background: var(--bg-inset); padding: 1px 4px; border-radius: 4px; }
+  .summary-box pre { padding: 10px; border-radius: 8px; background: var(--bg-inset); overflow-x: auto; }
+  .summary-box pre code { padding: 0; }
+  .md-table { overflow-x: auto; }
+  .md-table table { border-collapse: collapse; min-width: max-content; }
+  .md-table td, .md-table th { padding: 5px 9px; border: 1px solid var(--border-soft); }
+  .md-table th { background: var(--bg-inset); }
+  .md-math { font-family: Georgia, serif; font-style: italic; background: var(--bg-inset); border-radius: 6px; padding: 1px 5px; }
+  .md-link { color: var(--codex-accent); text-decoration: underline; padding: 0; background: transparent; border: 0; font: inherit; cursor: pointer; }
+  .narrow-drawer { display: none; }
+  .narrow-drawer pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 35vh; overflow: auto; }
+  .narrow-run-list { display: flex; flex-wrap: wrap; gap: 5px; max-height: 24vh; overflow: auto; }
+  @media (max-width: 680px) { .narrow-drawer { display: grid; gap: 8px; padding: 10px; } }
+  .quota-btn.quota-custom { background: var(--bg-inset); color: var(--ink-secondary); }
+  .quota-custom svg { display: none; }
+  .is-confirming { background: var(--warn-bg) !important; color: var(--warn-ink) !important; }
+  [aria-busy="true"] { opacity: .65; cursor: wait; }
+  .typing-dots { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-muted); padding: 2px 4px; }
+  .dots-anim span {
+    display: inline-block; width: 5px; height: 5px; border-radius: 50%;
+    background: var(--codex-accent); margin-right: 3px; opacity: 0.35;
+    animation: dotPulse 1.2s infinite;
+  }
+  .dots-anim span:nth-child(2) { animation-delay: 0.2s; }
+  .dots-anim span:nth-child(3) { animation-delay: 0.4s; }
+
+  /* Context & Health Bar */
+  .meta-strip {
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+    padding: 7px 11px; border-radius: 10px; background: var(--bg-inset);
+    border: 1px solid var(--border-soft); font-size: 11px; color: var(--ink-secondary);
+  }
+  .meta-strip.warn { border-color: var(--codex-accent); background: var(--warn-bg); color: var(--warn-ink); }
+  .ctx-bar { width: 72px; height: 5px; border-radius: 999px; background: var(--border-soft); overflow: hidden; display: inline-block; vertical-align: middle; }
+  .ctx-bar-fill { height: 100%; background: var(--codex-accent); border-radius: 999px; }
+
+  /* Bottom Composer (Steer / Continue / Stop) */
+  .composer {
+    flex: 0 0 auto; border-top: 1px solid var(--border-soft);
+    background: var(--bg-canvas); padding: 9px 14px;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .composer-input {
+    flex: 1; min-width: 0; border: 1px solid var(--border-soft); background: var(--bg-surface);
+    color: var(--ink-primary); border-radius: 10px; padding: 8px 11px;
+    font-family: inherit; font-size: 12.5px; outline: none;
+  }
+  .composer-input:focus { border-color: var(--codex-accent); }
+
+  /* Popovers & Modals */
+  .popover {
+    position: fixed; z-index: 60; width: 340px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto;
+    background: var(--bg-surface); border: 1px solid var(--border-strong);
+    border-radius: 12px; box-shadow: var(--shadow-float); padding: 12px;
+    display: none;
+  }
+  .popover.open { display: block; }
+  .pop-title { font-weight: 700; font-size: 12.5px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; }
+  .quota-row { margin-bottom: 10px; }
+  .quota-row-top { display: flex; justify-content: space-between; font-size: 11.5px; margin-bottom: 4px; }
+  .quota-bar { height: 6px; border-radius: 999px; background: var(--bg-inset); overflow: hidden; }
+  .quota-bar-fill { height: 100%; border-radius: 999px; }
+
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(20, 16, 12, 0.42);
+    z-index: 80; display: none; align-items: center; justify-content: center; padding: 16px;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal-box {
+    width: 100%; max-width: 460px; max-height: 85vh; overflow-y: auto;
+    background: var(--bg-surface); border: 1px solid var(--border-strong);
+    border-radius: 14px; box-shadow: var(--shadow-float); padding: 16px;
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .form-row { display: flex; flex-direction: column; gap: 4px; }
+  .form-row label { font-size: 11.5px; font-weight: 600; color: var(--ink-secondary); }
+  .form-select, .form-textarea {
+    border: 1px solid var(--border-soft); background: var(--bg-inset); color: var(--ink-primary);
+    border-radius: 8px; padding: 7px 9px; font-family: inherit; font-size: 12.5px; outline: none;
+  }
+  .form-textarea { min-height: 86px; resize: vertical; }
+
+  /* Analytics & Terminal Sub-Views */
+  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+  .kpi-card {
+    background: var(--bg-surface); border: 1px solid var(--border-soft);
+    border-radius: 12px; padding: 12px; box-shadow: var(--shadow-card);
+  }
+  .kpi-val { font-size: 20px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .chart-bars { display: flex; align-items: flex-end; gap: 8px; height: 120px; padding-top: 12px; }
+  .chart-col { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; height: 100%; justify-content: flex-end; }
+  .chart-bar {
+    width: 100%; max-width: 34px; border-radius: 6px 6px 2px 2px; min-height: 4px;
+    background: linear-gradient(180deg, var(--codex-accent-2), var(--codex-accent));
+  }
+  .chart-lbl { font-size: 10px; color: var(--ink-muted); font-family: var(--font-mono); }
+
+  .empty-state {
+    text-align: center; padding: 48px 20px; color: var(--ink-secondary);
+    display: flex; flex-direction: column; align-items: center; gap: 10px;
+  }
+  .toast {
+    position: fixed; top: 52px; left: 50%; max-width: calc(100vw - 24px); width: max-content; overflow-wrap: anywhere; transform: translateX(-50%) translateY(8px);
+    background: var(--ink-primary); color: var(--ink-inverse);
+    padding: 7px 14px; border-radius: 999px; font-size: 12px; font-weight: 500;
+    opacity: 0; pointer-events: none; transition: opacity 0.2s, transform 0.2s; z-index: 140;
+  }
+  .toast.error { background: var(--err-ink); color: white; }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  /* ================= ANIMATIONS ================= */
+  @keyframes sparkSweep {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(220%); }
+  }
+  @keyframes indeterminateSlide {
+    0% { left: -38%; }
+    100% { left: 100%; }
+  }
+  @keyframes pulseDot {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(0.84); }
+  }
+  @keyframes spin {
+    to { transform: rotate(360deg); }
+  }
+  @keyframes dotPulse {
+    0%, 80%, 100% { opacity: 0.3; transform: scale(0.85); }
+    40% { opacity: 1; transform: scale(1.1); }
+  }
+  .spinner {
+    width: 14px; height: 14px; border-radius: 50%;
+    border: 2px solid var(--border-strong); border-top-color: var(--codex-accent);
+    animation: spin 0.85s linear infinite; flex-shrink: 0;
+  }
+  .progress-card.theme-claude .spinner { border-top-color: var(--claude-accent); }
+  .progress-card.theme-orchestrate .spinner { border-top-color: var(--orch-accent); }
+  .paused-anim * { animation-play-state: paused !important; }
+
+  /* ================= NARROW MODE (AUX PANE < 680px) ================= */
+  @media (max-width: 680px) {
+    .sidebar { display: none !important; }
+    .brand { display: none !important; }
+    .hide-narrow { display: none !important; }
+    .narrow-dispatch-bar { display: flex !important; }
+    .agy-bubble-row { display: none !important; }
+    .stage-scroll { padding: 10px 10px 18px; }
+    .topbar { padding: 7px 10px; gap: 6px; flex-wrap: wrap; }
+    .topbar-left, .topbar-right, .fast-wrap { gap: 4px; }
+    #executor-seg .seg-btn { padding-inline: 7px; }
+    .composer { padding-inline: 9px; gap: 5px; }
+  }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden;pointer-events:none" aria-hidden="true">
+  <defs>
+    <clipPath id="agy-arch-clip">
+      <path d="M5.2 19.6C4.1 19.6 3.5 18.5 4.0 17.5L9.8 5.2C10.7 3.3 13.3 3.3 14.2 5.2L20.0 17.5C20.5 18.5 19.9 19.6 18.8 19.6C17.7 19.6 16.9 19.0 16.3 18.0C15.1 16.0 13.7 14.8 12.0 14.8C10.3 14.8 8.9 16.0 7.7 18.0C7.1 19.0 6.3 19.6 5.2 19.6Z"/>
+    </clipPath>
+    <linearGradient id="agy-base-grad" x1="4" y1="20" x2="20" y2="4" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34A853"/>
+      <stop offset="45%" stop-color="#4285F4"/>
+      <stop offset="100%" stop-color="#EA4335"/>
+    </linearGradient>
+    <radialGradient id="agy-yellow" cx="24%" cy="86%" r="55%">
+      <stop offset="0%" stop-color="#FBBC05"/>
+      <stop offset="100%" stop-color="#FBBC05" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="agy-blue" cx="50%" cy="18%" r="60%">
+      <stop offset="0%" stop-color="#4285F4"/>
+      <stop offset="100%" stop-color="#4285F4" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="agy-red" cx="85%" cy="82%" r="58%">
+      <stop offset="0%" stop-color="#EA4335"/>
+      <stop offset="100%" stop-color="#EA4335" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+</svg>
+<div class="app-shell" id="app-shell">
+  <!-- TOP BAR -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand">
+        <div class="brand-icons" aria-hidden="true">
+          <span class="brand-badge brand-badge-agy" title="Google Antigravity">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none">
+              <g clip-path="url(#agy-arch-clip)">
+                <rect x="0" y="0" width="24" height="24" fill="url(#agy-base-grad)"/>
+                <rect x="0" y="0" width="24" height="24" fill="url(#agy-yellow)"/>
+                <rect x="0" y="0" width="24" height="24" fill="url(#agy-blue)"/>
+                <rect x="0" y="0" width="24" height="24" fill="url(#agy-red)"/>
+              </g>
+            </svg>
+          </span>
+          <span class="brand-badge brand-badge-codex" title="OpenAI Codex">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M22.28 9.82a5.98 5.98 0 0 0-.52-4.91 6.05 6.05 0 0 0-6.51-2.9A6.07 6.07 0 0 0 4.98 4.18a5.98 5.98 0 0 0-4 2.9 6.05 6.05 0 0 0 .74 7.1 5.98 5.98 0 0 0 .51 4.91 6.05 6.05 0 0 0 6.51 2.9A5.98 5.98 0 0 0 13.26 24a6.06 6.06 0 0 0 5.77-4.2 5.99 5.99 0 0 0 4-2.9 6.06 6.06 0 0 0-.75-7.08zm-9.02 12.61a4.48 4.48 0 0 1-2.88-1.04l.14-.08 4.78-2.76a.79.79 0 0 0 .39-.68v-6.74l2.02 1.17a.07.07 0 0 1 .04.05v5.58a4.5 4.5 0 0 1-4.49 4.5zM3.6 18.3a4.47 4.47 0 0 1-.53-3.01l.14.09 4.78 2.76a.77.77 0 0 0 .78 0l5.84-3.37v2.33a.08.08 0 0 1-.03.06L9.74 19.95a4.5 4.5 0 0 1-6.14-1.65zM2.34 7.9a4.49 4.49 0 0 1 2.37-1.97V11.6a.77.77 0 0 0 .39.68l5.81 3.35-2.02 1.17a.08.08 0 0 1-.07 0l-4.84-2.79A4.5 4.5 0 0 1 2.34 7.9zm16.6 3.86-5.84-3.37 2.02-1.16a.08.08 0 0 1 .07 0l4.83 2.79a4.49 4.49 0 0 1-.68 8.1v-5.68a.79.79 0 0 0-.4-.68zm2.01-3.02-.14-.09-4.77-2.78a.78.78 0 0 0-.79 0L9.41 9.23V6.9a.07.07 0 0 1 .03-.06l4.83-2.79a4.5 4.5 0 0 1 6.68 4.66zM8.31 12.86l-2.02-1.16a.08.08 0 0 1-.04-.06V6.07a4.5 4.5 0 0 1 7.38-3.45l-.14.08-4.78 2.76a.79.79 0 0 0-.39.68zm1.1-2.37 2.6-1.5 2.6 1.5v3l-2.6 1.5-2.6-1.5z"/>
+            </svg>
+          </span>
+        </div>
+        <div>
+          <div class="brand-title">Antigravity × Codex</div>
+          <div class="brand-sub" data-i18n="brandSub">混合内核实时监控</div>
+        </div>
+      </div>
+
+      <span class="label-quiet hide-narrow" data-i18n="nextDispatch">下一个派发任务给</span>
+      <div class="seg-pill" id="executor-seg" role="group" aria-label="Executor">
+        <button class="seg-btn" data-exec="codex"><svg class="inline-ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M22.28 9.82a5.98 5.98 0 0 0-.52-4.91 6.05 6.05 0 0 0-6.51-2.9A6.07 6.07 0 0 0 4.98 4.18a5.98 5.98 0 0 0-4 2.9 6.05 6.05 0 0 0 .74 7.1 5.98 5.98 0 0 0 .51 4.91 6.05 6.05 0 0 0 6.51 2.9A5.98 5.98 0 0 0 13.26 24a6.06 6.06 0 0 0 5.77-4.2 5.99 5.99 0 0 0 4-2.9 6.06 6.06 0 0 0-.75-7.08zm-9.02 12.61a4.48 4.48 0 0 1-2.88-1.04l.14-.08 4.78-2.76a.79.79 0 0 0 .39-.68v-6.74l2.02 1.17a.07.07 0 0 1 .04.05v5.58a4.5 4.5 0 0 1-4.49 4.5zM3.6 18.3a4.47 4.47 0 0 1-.53-3.01l.14.09 4.78 2.76a.77.77 0 0 0 .78 0l5.84-3.37v2.33a.08.08 0 0 1-.03.06L9.74 19.95a4.5 4.5 0 0 1-6.14-1.65zM2.34 7.9a4.49 4.49 0 0 1 2.37-1.97V11.6a.77.77 0 0 0 .39.68l5.81 3.35-2.02 1.17a.08.08 0 0 1-.07 0l-4.84-2.79A4.5 4.5 0 0 1 2.34 7.9zm16.6 3.86-5.84-3.37 2.02-1.16a.08.08 0 0 1 .07 0l4.83 2.79a4.49 4.49 0 0 1-.68 8.1v-5.68a.79.79 0 0 0-.4-.68zm2.01-3.02-.14-.09-4.77-2.78a.78.78 0 0 0-.79 0L9.41 9.23V6.9a.07.07 0 0 1 .03-.06l4.83-2.79a4.5 4.5 0 0 1 6.68 4.66zM8.31 12.86l-2.02-1.16a.08.08 0 0 1-.04-.06V6.07a4.5 4.5 0 0 1 7.38-3.45l-.14.08-4.78 2.76a.79.79 0 0 0-.39.68zm1.1-2.37 2.6-1.5 2.6 1.5v3l-2.6 1.5-2.6-1.5z"/></svg>Codex</button>
+        <button class="seg-btn" data-exec="claude">Claude</button>
+        <button class="seg-btn" data-exec="auto" data-i18n="execAuto">三方</button>
+      </div>
+
+      <div class="fast-wrap" id="fast-wrap">
+        <span class="label-quiet">Fast</span>
+        <button class="fast-switch" id="btn-fast" title="Codex Fast speed tier" aria-label="Toggle Codex Fast">
+          <svg class="fast-sparks" viewBox="0 0 14 10" fill="#fff">
+            <circle cx="3" cy="3" r="1.1"/><circle cx="7.5" cy="7" r="1.4"/><circle cx="11" cy="3" r="0.9"/>
+          </svg>
+        </button>
+        <button class="pill-btn hide-narrow" id="btn-fast-inherit" style="display:none" data-i18n="followConfig">随配置</button>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <button class="quota-btn" id="btn-quota" title="Codex 5h / 7d Quota">
+        <svg class="quota-ring" viewBox="0 0 26 26">
+          <circle class="quota-ring-track" cx="13" cy="13" r="10"/>
+          <circle class="quota-ring-fill" id="quota-arc" cx="13" cy="13" r="10" stroke="#2c9a68" stroke-dasharray="62.83" stroke-dashoffset="12"/>
+        </svg>
+        <span id="quota-pct">--%</span>
+      </button>
+
+      <span class="sync-pill hide-narrow" id="sync-status">
+        <span class="sync-dot" id="sync-dot"></span>
+        <span id="sync-label" data-i18n="liveSync">实时同步</span>
+      </span>
+
+      <button class="pill-btn hide-narrow" id="btn-model-cfg" title="Model & Effort">⚙ <span id="model-cfg-lbl">跟随配置</span></button>
+      <button class="icon-btn circle" id="btn-scroll-bottom" title="跳到底部">↓</button>
+      <button class="icon-btn hide-narrow" id="btn-theme" title="切换浅/深色主题">☾</button>
+      <button class="icon-btn hide-narrow" id="btn-refresh" title="立即刷新">↻</button>
+      <button class="icon-btn" id="btn-more" title="更多设置与视图">⋯</button>
+    </div>
+  </header>
+
+  <!-- WORKSPACE -->
+  <div class="workspace">
+    <!-- WIDE LEFT SIDEBAR -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-nav">
+        <button class="nav-tab active" data-view="monitor" data-i18n="tabMonitor">派单</button>
+        <button class="nav-tab" data-view="analytics" data-i18n="tabAnalytics">统计</button>
+        <button class="nav-tab" data-view="terminal" data-i18n="tabTerminal">终端</button>
+      </div>
+      <div class="sidebar-search">
+        <input class="search-input" id="search-input" type="search" placeholder="搜索对话或项目..." />
+      </div>
+      <div class="sidebar-list" id="sidebar-list"></div>
+      <div class="sidebar-footer">
+        <button class="btn-primary" style="flex:1" id="btn-new-dispatch">+ 新派单</button>
+      </div>
+    </aside>
+
+    <!-- MAIN STAGE -->
+    <main class="stage-wrap">
+      <div class="stage-scroll" id="stage-scroll">
+        <div class="stage-inner" id="stage-inner"></div>
+      </div>
+
+      <!-- BOTTOM STEER / CONTINUE / STOP COMPOSER -->
+      <div class="composer" id="composer" style="display:none">
+        <input class="composer-input" id="composer-input" type="text" placeholder="中途纠偏（Steer）或回复继续..." />
+        <button class="btn-primary" id="btn-composer-send">发送</button>
+        <button class="btn-danger" id="btn-composer-stop" style="display:none">■ 停止</button>
+      </div>
+    </main>
+  </div>
+</div>
+
+<!-- QUOTA POPOVER -->
+<div class="popover" id="pop-quota">
+  <div class="pop-title">
+    <span data-i18n="quotaTitle">Codex 官方订阅额度</span>
+    <span class="pill-btn" id="quota-plan-badge">PRO</span>
+  </div>
+  <div id="quota-pop-body"></div>
+</div>
+
+<!-- MORE MENU POPOVER -->
+<div class="popover" id="pop-more" style="width:210px">
+  <div class="pop-title"><span data-i18n="menuTitle">面板菜单</span></div>
+  <div style="display:flex;flex-direction:column;gap:6px">
+    <button class="btn-ghost" id="m-fast-inherit" style="display:none">速度随配置</button>
+    <button class="btn-ghost" id="m-open-models">⚙ 模型、思考强度与沙箱</button>
+    <button class="btn-ghost" id="m-new-dispatch">+ 发起新派单</button>
+    <button class="btn-ghost" id="m-view-monitor">📊 派单实时监控</button>
+    <button class="btn-ghost" id="m-view-analytics">📈 7 天用量统计</button>
+    <button class="btn-ghost" id="m-view-terminal">⌨ 实时 PTY 终端状态</button>
+    <button class="btn-ghost" id="m-toggle-autofollow">📌 自动跟随：<span id="m-autofollow-val">开</span></button>
+    <button class="btn-ghost" id="m-toggle-theme">☾ 切换浅色 / 深色主题</button>
+    <button class="btn-ghost" id="m-toggle-lang">🌐 Language / 语言：<span id="m-lang-val">中文</span></button>
+  </div>
+</div>
+
+<!-- MODEL & SETTINGS MODAL -->
+<div class="modal-backdrop" id="modal-settings">
+  <div class="modal-box">
+    <div class="pop-title" style="margin:0">
+      <span>模型、思考强度与沙箱配置</span>
+      <button class="icon-btn" id="close-settings">✕</button>
+    </div>
+    <div class="form-row">
+      <label>Codex 模型（留空 = 跟随 ~/.codex/config.toml）</label>
+      <select class="form-select" id="cfg-codex-model"></select>
+    </div>
+    <div class="form-row">
+      <label>Codex 思考强度（Effort）</label>
+      <select class="form-select" id="cfg-codex-effort">
+        <option value="inherit">跟随 ~/.codex/config.toml（默认）</option>
+        <option value="auto">智能分档（按任务自动选）</option>
+        <option value="low">low（最快最省）</option>
+        <option value="medium">medium（均衡）</option>
+        <option value="high">high（重构/排错）</option>
+        <option value="xhigh">xhigh（深度推理）</option>
+      </select>
+    </div>
+    <div class="form-row">
+      <label>写任务沙箱权限</label>
+      <select class="form-select" id="cfg-sandbox">
+        <option value="workspace-write">workspace-write（工作区读写 · 推荐）</option>
+        <option value="read-only">read-only（只读分析）</option>
+        <option value="danger-full-access">danger-full-access（完全访问）</option>
+      </select>
+    </div>
+    <div class="form-row">
+      <label>命令审批策略</label>
+      <select class="form-select" id="cfg-approval">
+        <option value="never">never（沙箱内自动放行，不打断）</option>
+        <option value="on-request">on-request（高危命令在面板弹卡审批）</option>
+      </select>
+    </div>
+    <label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer">
+      <input type="checkbox" id="cfg-ephemeral" />
+      <span>默认使用临时会话（ephemeral），不污染 Codex 桌面端最近历史列表</span>
+    </label>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px">
+      <button class="btn-ghost" id="cancel-settings">取消</button>
+      <button class="btn-primary" id="save-settings">保存配置</button>
+    </div>
+  </div>
+</div>
+
+<!-- QUICK DISPATCH MODAL -->
+<div class="modal-backdrop" id="modal-dispatch">
+  <div class="modal-box">
+    <div class="pop-title" style="margin:0">
+      <span>发起新派单</span>
+      <button class="icon-btn" id="close-dispatch">✕</button>
+    </div>
+    <div class="form-row">
+      <label>任务说明</label>
+      <textarea class="form-textarea" id="qd-prompt" placeholder="描述你想让 Codex / Claude 完成的功能、修复或审查..."></textarea>
+    </div>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer">
+        <input type="checkbox" id="qd-worktree" />
+        <span>隔离 Git Worktree（带脏改动 + CoW 秒级预热）</span>
+      </label>
+      <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer">
+        <input type="checkbox" id="qd-readonly" />
+        <span>仅只读分析</span>
+      </label>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px">
+      <button class="btn-ghost" id="cancel-dispatch">取消</button>
+      <button class="btn-primary" id="submit-dispatch">立即派发</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(() => {
+  'use strict';
+
+  /* ==================== I18N DICTIONARY ==================== */
+  const I18N = {
+    zh: {
+      brandSub: '混合内核实时监控',
+      nextDispatch: '下一个派发任务给',
+      execAuto: '三方',
+      followConfig: '随配置',
+      liveSync: '实时同步',
+      tabMonitor: '派单',
+      tabAnalytics: '统计',
+      tabTerminal: '终端',
+      quotaTitle: 'Codex 官方订阅额度',
+      menuTitle: '面板菜单',
+      emptyTitle: '暂无派单记录',
+      emptySub: '在 Antigravity 对话中让 Codex / Claude 干活，或点击下方按钮直接发起新派单。',
+      stepTab: '执行过程',
+      diffTab: '代码 Diff',
+      planTab: '执行计划',
+      steerPlaceholder: '中途纠偏（Steer）：给运行中的 Codex 补充要求，无需重启...',
+      continuePlaceholder: '回复并继续（在原会话与工作目录接着改）...',
+      sendSteer: '注入纠偏',
+      sendContinue: '回复并继续',
+      stopRun: '■ 停止',
+      cmdCalled: '已调用',
+      passed: '通过',
+      waitingResult: '等待结果',
+      failed: '失败',
+      summarizing: '正在整理执行结果...',
+    },
+    en: {
+      brandSub: 'Hybrid Live Monitor',
+      nextDispatch: 'Dispatch next to',
+      execAuto: '3-Way',
+      followConfig: 'Inherit',
+      liveSync: 'Live Sync',
+      tabMonitor: 'Runs',
+      tabAnalytics: 'Stats',
+      tabTerminal: 'TTY',
+      quotaTitle: 'Official Codex Quota',
+      menuTitle: 'Menu',
+      emptyTitle: 'No dispatches yet',
+      emptySub: 'Ask Antigravity to delegate a task to Codex or Claude, or start one below.',
+      stepTab: 'Execution',
+      diffTab: 'Diff',
+      planTab: 'Plan',
+      steerPlaceholder: 'Mid-turn Steer: guide running Codex without restarting...',
+      continuePlaceholder: 'Reply & continue in the same thread/workspace...',
+      sendSteer: 'Steer',
+      sendContinue: 'Continue',
+      stopRun: '■ Stop',
+      cmdCalled: 'Ran',
+      passed: 'Pass',
+      waitingResult: 'Waiting',
+      failed: 'Failed',
+      summarizing: 'Summarizing results...',
+    },
+  };
+
+  /* ==================== SEP-1865 MCP APP CLIENT BRIDGE ==================== */
+  class McpAppBridge {
+    constructor() {
+      this.connected = false;
+      this.demoMode = false;
+      this.nextId = 1;
+      this.pending = new Map();
+      this.hostCapabilities = {};
+      this.hostContext = {};
+      this.onHostContext = null;
+      this.onToolResult = null;
+      this.onToolInput = null;
+      this.lastSize = '';
+      window.addEventListener('message', (ev) => this._onMessage(ev));
+    }
+
+    _post(msg) {
+      window.parent.postMessage(msg, '*');
+    }
+
+    _onMessage(ev) {
+      if (ev.source !== window.parent) return;
+      const msg = ev.data;
+      if (!msg || typeof msg !== 'object' || msg.jsonrpc !== '2.0') return;
+
+      if (msg.method === 'ping' && msg.id !== undefined) {
+        this._post({ jsonrpc: '2.0', id: msg.id, result: {} });
+        return;
+      }
+      if ((msg.result !== undefined || msg.error !== undefined) && msg.id !== undefined && !msg.method) {
+        const p = this.pending.get(msg.id);
+        if (!p) return;
+        this.pending.delete(msg.id);
+        clearTimeout(p.timer);
+        if (msg.error) p.reject(new Error(msg.error.message || 'MCP error'));
+        else p.resolve(msg.result);
+        return;
+      }
+      if (msg.method === 'ui/notifications/host-context-changed') {
+        this.hostContext = { ...this.hostContext, ...(msg.params || {}) };
+        this.onHostContext?.(this.hostContext);
+      } else if (msg.method === 'ui/notifications/tool-input') {
+        this.onToolInput?.(msg.params || {});
+      } else if (msg.method === 'ui/notifications/tool-result') {
+        this.onToolResult?.(msg.params || {});
+      }
+    }
+
+    request(method, params = {}, timeoutMs = 20000) {
+      return new Promise((resolve, reject) => {
+        const id = this.nextId++;
+        const timer = setTimeout(() => {
+          this.pending.delete(id);
+          reject(new Error(`请求超时（${params.name || method}）`));
+        }, timeoutMs);
+        this.pending.set(id, { resolve, reject, timer });
+        try {
+          this._post({ jsonrpc: '2.0', id, method, params });
+        } catch (err) {
+          clearTimeout(timer);
+          this.pending.delete(id);
+          reject(err);
+        }
+      });
+    }
+
+    async connect() {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('demo') === '1' || window.parent === window) {
+        this.demoMode = true;
+        return { demo: true };
+      }
+      const res = await this.request(
+        'ui/initialize',
+        {
+          appInfo: { name: 'AC Monitor', version: '0.3.0' },
+          appCapabilities: {},
+          protocolVersion: '2026-01-26',
+        },
+        4500,
+      );
+      this.hostCapabilities = res?.hostCapabilities || {};
+      this.hostContext = { ...(res?.hostContext || {}), ...this.hostContext };
+      this._post({ jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {} });
+      this.connected = true;
+      this.onHostContext?.(this.hostContext);
+      if (typeof ResizeObserver === 'function') {
+        this.sizeObserver = new ResizeObserver(() => this.sendSizeChanged());
+        this.sizeObserver.observe(document.documentElement);
+      }
+      this.sendSizeChanged();
+      return res;
+    }
+
+    sendSizeChanged() {
+      if (!this.connected) return;
+      const width = Math.ceil(window.innerWidth);
+      const height = Math.ceil(document.documentElement.getBoundingClientRect().height);
+      const size = `${width}x${height}`;
+      if (size === this.lastSize) return;
+      this.lastSize = size;
+      this._post({ jsonrpc: '2.0', method: 'ui/notifications/size-changed', params: { width, height } });
+    }
+
+    checkResult(result) {
+      if (result?.isError || result?.ok === false) {
+        throw new Error(result.structuredContent?.error || result.error ||
+          result.content?.find((item) => item.type === 'text')?.text || '宿主返回操作失败');
+      }
+      return result;
+    }
+
+    async callTool(name, args = {}) {
+      if (this.demoMode) return this.checkResult(await DemoBackend.callTool(name, args));
+      if (!this.connected) throw new Error('Monitor 尚未连接宿主');
+      const res = this.checkResult(await this.request('tools/call', { name, arguments: args }, 30000));
+      if (res?.structuredContent) return this.checkResult(res.structuredContent);
+      const txt = res?.content?.find((c) => c.type === 'text')?.text || '{}';
+      let parsed;
+      try {
+        parsed = JSON.parse(txt);
+      } catch {
+        return { raw: txt };
+      }
+      return this.checkResult(parsed);
+    }
+
+    async openFileInSidePane(filePath, line) {
+      if (this.demoMode || !this.connected) return false;
+      try {
+        const uri = new URL('file://' + filePath.split('/').map(encodeURIComponent).join('/')).href;
+        this.checkResult(await this.request('com.google.antigravity/toggle-aux-pane', {
+          tabType: 'fileView', uri, ...(line ? { line } : {}),
+        }, 3000));
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    async sendContextToChat(runId, text) {
+      const context = { content: [{ type: 'text', text }] };
+      try {
+        if (this.hostCapabilities.updateModelContext) {
+          this.checkResult(await this.request('ui/update-model-context', context));
+          return '已附加到 Antigravity 下一条对话上下文';
+        }
+        if (this.hostCapabilities.message) {
+          this.checkResult(await this.request('ui/message', { role: 'user', ...context }));
+          return '已发送到 Antigravity 对话';
+        }
+      } catch {
+        // The handoff file also works when a host advertises an unavailable feature.
+      }
+      if (this.demoMode) {
+        await navigator.clipboard.writeText(text);
+        return '演示模式：已复制内容到剪贴板';
+      }
+      const result = await this.callTool('ac_app_action', { action: 'save_handoff', runId, text });
+      if (!result.path) throw new Error('服务端未返回交接文件路径');
+      try { await navigator.clipboard.writeText(text); } catch {}
+      return `已保存交接文件：${result.path}`;
+    }
+  }
+
+  /* ==================== OFFLINE INTERACTIVE DEMO BACKEND (?demo=1) ==================== */
+  const DemoBackend = (() => {
+    const t0 = Date.now() - 64000;
+    const state = {
+      seq: 1,
+      settings: {
+        preferredExecutor: 'codex',
+        codexSpeed: 'fast',
+        codexModel: 'gpt-5.4',
+        codexEffort: 'medium',
+        defaultSandbox: 'workspace-write',
+        approvalPolicy: 'on-request',
+        ephemeralThreads: false,
+        theme: new URLSearchParams(location.search).get('theme') || 'light',
+        lang: new URLSearchParams(location.search).get('lang') === 'en' ? 'en' : 'zh',
+        autoFollow: true,
+      },
+      runs: [
+        {
+          runId: 'run-demo-1',
+          cwd: '/Users/dev/login-keyboard-nav',
+          projectName: '登录页键盘导航',
+          executor: 'codex',
+          kind: 'dispatch',
+          title: '给登录表单添加键盘焦点，运行导航测试。',
+          prompt: '给登录表单添加键盘焦点样式（Tab / Shift+Tab / Enter 聚焦闭环），并运行 lint 与键盘导航单测。',
+          model: 'gpt-5.4',
+          effort: 'medium',
+          speed: 'fast',
+          sandbox: 'workspace-write',
+          worktreePath: '/Users/dev/login-keyboard-nav/.worktrees/ac-codex-kbd',
+          branch: 'ac/codex/kbd-focus',
+          threadId: 'thr_01demo98f2',
+          roundNumber: 1,
+          status: 'running',
+          phase: 'executing',
+          phaseLabel: { zh: '等待命令结果 · 2 条命令', en: 'Waiting for command · 2 cmd(s)' },
+          startedAt: new Date(t0).toISOString(),
+          updatedAt: new Date().toISOString(),
+          durationMs: 64000,
+          estimatedProgress: 74,
+          plan: [
+            { step: '检查登录表单组件与现有 focus-visible 样式', status: 'completed' },
+            { step: '添加键盘焦点环与 Tab 顺序管理', status: 'completed' },
+            { step: '运行 npm run lint 与键盘导航集成测试', status: 'inProgress' },
+            { step: '整理变更摘要并输出验收报告', status: 'pending' },
+          ],
+          steps: [
+            {
+              id: 'th-1',
+              type: 'thought',
+              text: '登录表单已加上焦点样式（支持 :focus-visible 暖色外环与错误字段自动聚焦），现在运行键盘导航测试验证 Tab / Enter 闭环。',
+              status: 'completed',
+            },
+            {
+              id: 'cmd-1',
+              type: 'command',
+              command: 'npm run lint',
+              status: 'completed',
+              durationMs: 420,
+              exitCode: 0,
+              output: '> eslint src/components/LoginForm.tsx\n✓ 0 errors, 0 warnings (420ms)',
+            },
+            {
+              id: 'cmd-2',
+              type: 'command',
+              command: 'npm test -- keyboard-navigation',
+              status: 'running',
+              startedAt: new Date(Date.now() - 2000).toISOString(),
+              durationMs: 2000,
+              output: 'RUN  v2.1.4 /Users/dev/login-keyboard-nav\n ❯ tests/keyboard-navigation.spec.ts (4 tests)\n   ✓ focuses email input on initial mount (18ms)\n   ✓ cycles focus with Tab / Shift+Tab...',
+            },
+          ],
+          diffFiles: [
+            {
+              path: 'src/components/LoginForm.tsx',
+              kind: 'modify',
+              additions: 14,
+              deletions: 3,
+              diff: `diff --git a/src/components/LoginForm.tsx b/src/components/LoginForm.tsx\n--- a/src/components/LoginForm.tsx\n+++ b/src/components/LoginForm.tsx\n@@ -18,7 +18,18 @@ export function LoginForm({ onSubmit }: Props) {\n-  return (\n-    <form className="login-form">\n-      <input name="email" type="email" />\n+  const emailRef = useRef<HTMLInputElement>(null);\n+  useEffect(() => { emailRef.current?.focus(); }, []);\n+\n+  return (\n+    <form className="login-form" onSubmit={onSubmit} aria-label="Sign in">\n+      <input\n+        ref={emailRef}\n+        name="email"\n+        type="email"\n+        className="focus-ring-warm"\n+        aria-required="true"\n+      />`,
+            },
+          ],
+          reviewComments: [],
+          pendingInteractions: [
+            {
+              interactionId: 'int-demo-1',
+              kind: 'command_approval',
+              title: 'Codex 请求执行命令审批',
+              command: 'npx playwright test tests/keyboard-navigation.spec.ts --headed',
+              reason: '请求启动本地浏览器验证焦点高亮渲染效果',
+              options: [
+                { id: 'accept', label: '允许本次' },
+                { id: 'acceptForSession', label: '本会话允许' },
+                { id: 'decline', label: '拒绝' },
+              ],
+            },
+          ],
+          streamText: '登录表单已加上焦点样式，现在运行键盘导航测试。',
+          tokenUsage: {
+            inputTokens: 48200,
+            lastInputTokens: 42100,
+            cachedInputTokens: 40200,
+            outputTokens: 3450,
+            totalTokens: 51650,
+            modelContextWindow: 258000,
+            cacheHitRate: 0.955,
+            compactions: 0,
+          },
+          sessionHealth: { level: 'ok', reasons: [], ctxRatio: 0.163, compactions: 0 },
+        },
+        {
+          runId: 'run-demo-2',
+          cwd: '/Users/dev/login-keyboard-nav',
+          projectName: '登录页键盘导航',
+          executor: 'claude',
+          kind: 'dispatch',
+          title: '读取表单校验逻辑并梳理边界用例。',
+          prompt: '读取 src/validators/auth.ts 的表单校验规则并列出所有异常边界。',
+          model: 'claude-sonnet-4-6',
+          effort: 'medium',
+          speed: 'standard',
+          sandbox: 'read-only',
+          threadId: 'cls_demo_02',
+          roundNumber: 1,
+          status: 'completed',
+          phase: 'completed',
+          phaseLabel: { zh: '已完成 · 1 条命令', en: 'Completed · 1 cmd(s)' },
+          startedAt: new Date(Date.now() - 240000).toISOString(),
+          endedAt: new Date(Date.now() - 210000).toISOString(),
+          durationMs: 30000,
+          estimatedProgress: 100,
+          plan: [],
+          steps: [
+            { id: 'c1', type: 'command', command: 'rg -n "validateEmail|validatePassword" src/', status: 'completed', durationMs: 120, exitCode: 0, output: 'src/validators/auth.ts:14: export function validateEmail' },
+          ],
+          diffFiles: [],
+          reviewComments: [],
+          pendingInteractions: [],
+          streamText: '已梳理完毕：共 3 处校验边界（邮箱前后空格未 trim、密码超 128 字符截断风险、连续快速提交未防抖）。',
+          finalOutput: '已梳理完毕：共 3 处校验边界（邮箱前后空格未 trim、密码超 128 字符截断风险、连续快速提交未防抖）。',
+          tokenUsage: { inputTokens: 18400, lastInputTokens: 18400, cachedInputTokens: 12000, outputTokens: 980, totalTokens: 19380, modelContextWindow: 200000, cacheHitRate: 0.65, compactions: 0 },
+          sessionHealth: { level: 'ok', reasons: [], ctxRatio: 0.09, compactions: 0 },
+        },
+        {
+          runId: 'run-demo-3',
+          cwd: '/Users/dev/login-keyboard-nav',
+          projectName: '登录页键盘导航',
+          executor: 'orchestrate',
+          kind: 'orchestrate',
+          strategy: 'claude-impl-codex-review',
+          title: '[三方编排] 重构 Token 刷新并发锁并完成对抗审',
+          prompt: '实现并发 401 刷新单例锁并由 Codex 进行红队脱敏对抗审查。',
+          model: 'multi',
+          effort: 'high',
+          sandbox: 'workspace-write',
+          roundNumber: 2,
+          status: 'completed',
+          phase: 'completed',
+          phaseLabel: { zh: '已完成 · 2 轮自动闭环', en: 'Completed · 2 rounds' },
+          startedAt: new Date(Date.now() - 900000).toISOString(),
+          endedAt: new Date(Date.now() - 780000).toISOString(),
+          durationMs: 120000,
+          estimatedProgress: 100,
+          plan: [],
+          steps: [
+            { id: 'o1', type: 'thought', text: '动态路由：claude-impl-codex-review（Claude 实现 + Codex 脱敏红队审）', status: 'completed' },
+            { id: 'o2', type: 'command', command: '第 1 轮实现 (claude)', status: 'completed', durationMs: 42000, exitCode: 0 },
+            { id: 'o3', type: 'review', command: '第 1 轮红队对抗审 (codex) — 发现 1 个高危竞态', status: 'completed', durationMs: 28000 },
+            { id: 'o4', type: 'command', command: '第 2 轮自动修复 (claude)', status: 'completed', durationMs: 31000, exitCode: 0 },
+            { id: 'o5', type: 'review', command: '第 2 轮复审 (codex) — APPROVE', status: 'completed', durationMs: 19000 },
+          ],
+          diffFiles: [],
+          reviewComments: [],
+          pendingInteractions: [],
+          finalOutput: '## AC 三方编排 — COMPLETED\n- 策略: claude-impl-codex-review\n- 第 1 轮 Codex 红队发现并发 reject 未清空 inflightPromise，第 2 轮自动补齐 finally 释放与回归单测，复审通过。',
+          tokenUsage: { inputTokens: 92000, lastInputTokens: 41000, cachedInputTokens: 78000, outputTokens: 6400, totalTokens: 98400, modelContextWindow: 258000, cacheHitRate: 0.85, compactions: 0 },
+          sessionHealth: { level: 'ok', reasons: [], ctxRatio: 0.16, compactions: 0 },
+        },
+      ],
+    };
+
+    return {
+      callTool(name, args = {}) {
+        if (name === 'ac_app_snapshot') {
+          const r1 = state.runs[0];
+          if (r1.status === 'running') {
+            r1.durationMs = Date.now() - Date.parse(r1.startedAt);
+            const c2 = r1.steps.find((s) => s.id === 'cmd-2');
+            if (c2 && c2.status === 'running') c2.durationMs = Date.now() - Date.parse(c2.startedAt);
+            r1.estimatedProgress = Math.min(93, Math.max(r1.estimatedProgress, 72 + Math.floor((r1.durationMs % 20000) / 1000)));
+          }
+          const activeRun = state.runs.find((r) => r.runId === args.activeRunId) || state.runs[0];
+          return {
+            unchanged: false,
+            seq: ++state.seq,
+            cwd: '/Users/dev/login-keyboard-nav',
+            settings: state.settings,
+            groups: [
+              {
+                cwd: '/Users/dev/login-keyboard-nav',
+                projectName: '登录页键盘导航',
+                activeCount: state.runs.filter((r) => r.status === 'running').length,
+                runs: state.runs,
+              },
+            ],
+            runs: state.runs,
+            activeRun,
+          };
+        }
+        if (name === 'ac_app_quota') {
+          return {
+            available: true,
+            planType: 'pro',
+            resetCreditsCount: 2,
+            primary: { usedPercent: 28, remainingPercent: 72, resetsAtSec: Math.floor(Date.now() / 1000) + 8280, windowDurationMins: 300 },
+            secondary: { usedPercent: 41, remainingPercent: 59, resetsAtSec: Math.floor(Date.now() / 1000) + 362800, windowDurationMins: 10080 },
+          };
+        }
+        if (name === 'ac_app_models') {
+          return {
+            ok: true,
+            defaultModel: 'gpt-5.4',
+            defaultEffort: 'medium',
+            models: [
+              { model: 'gpt-5.4', displayName: 'GPT-5.4', isDefault: true, supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh'] },
+              { model: 'gpt-5.4-mini', displayName: 'GPT-5.4 Mini', supportedReasoningEfforts: ['low', 'medium', 'high'] },
+              { model: 'gpt-5.3-codex-spark', displayName: 'Codex Spark', supportedReasoningEfforts: ['low', 'medium', 'high'] },
+            ],
+          };
+        }
+        if (name === 'ac_app_settings') {
+          if (args.patch) Object.assign(state.settings, args.patch);
+          return { ok: true, settings: state.settings };
+        }
+        if (name === 'ac_app_action') {
+          const r = state.runs.find((x) => x.runId === args.runId) || state.runs[0];
+          if (args.action === 'answer') {
+            r.pendingInteractions = r.pendingInteractions.filter((i) => i.interactionId !== args.interactionId);
+            r.steps.push({ id: `rep-${Date.now()}`, type: 'steer', title: '我的回复（已送达）', text: `审批：${args.decision || args.text || 'accept'}` });
+            return { ok: true };
+          }
+          if (args.action === 'steer' || args.action === 'continue') {
+            r.steps.push({ id: `st-${Date.now()}`, type: 'steer', title: '中途纠偏（Steer 已注入）', text: args.text });
+            return { ok: true, mode: 'steered' };
+          }
+          if (args.action === 'cancel') {
+            r.status = 'cancelled';
+            r.phase = 'cancelled';
+            r.estimatedProgress = 100;
+            r.phaseLabel = { zh: '已中止本单', en: 'Cancelled' };
+            r.pendingInteractions = [];
+            return { ok: true };
+          }
+          if (args.action === 'add_comment') {
+            const c = { id: `cmt-${Date.now()}`, path: args.filePath, line: args.line, text: args.text, resolved: false };
+            r.reviewComments.push(c);
+            return { ok: true, comment: c };
+          }
+          if (args.action === 'delete_comment') {
+            r.reviewComments = r.reviewComments.filter((c) => c.id !== args.commentId);
+            return { ok: true };
+          }
+          if (args.action === 'rework_comments') {
+            const count = r.reviewComments.filter((c) => !c.resolved).length;
+            r.reviewComments.forEach((c) => (c.resolved = true));
+            r.steps.push({ id: `rw-${Date.now()}`, type: 'steer', title: `已将 ${count} 条行内评审意见打回 Codex 返工`, text: '等待 Codex 修复并重跑测试...' });
+            return { ok: true };
+          }
+          if (args.action === 'telemetry') {
+            return {
+              ok: true,
+              telemetry: {
+                days: 7,
+                totalCalls: 28,
+                successRate: 0.964,
+                avgDurationMs: 54000,
+                totalTokens: 1420000,
+                daily: [
+                  { date: '12-01', calls: 3, tokens: 160000 },
+                  { date: '12-02', calls: 5, tokens: 240000 },
+                  { date: '12-03', calls: 2, tokens: 110000 },
+                  { date: '12-04', calls: 6, tokens: 320000 },
+                  { date: '12-05', calls: 4, tokens: 195000 },
+                  { date: '12-06', calls: 5, tokens: 255000 },
+                  { date: '12-07', calls: 3, tokens: 140000 },
+                ],
+                modelMatrix: [
+                  { executor: 'codex', model: 'gpt-5.4', effort: 'medium', calls: 16, avgDurationMs: 48000, successRate: 1 },
+                  { executor: 'codex', model: 'gpt-5.4', effort: 'high', calls: 6, avgDurationMs: 92000, successRate: 0.83 },
+                  { executor: 'claude', model: 'claude-sonnet-4-6', effort: 'medium', calls: 6, avgDurationMs: 36000, successRate: 1 },
+                ],
+              },
+            };
+          }
+          if (args.action === 'dispatch_quick') {
+            const nr = {
+              ...JSON.parse(JSON.stringify(state.runs[0])),
+              runId: `run-${Date.now().toString(36)}`,
+              title: args.text.slice(0, 60),
+              prompt: args.text,
+              executor: state.settings.preferredExecutor === 'auto' ? 'orchestrate' : state.settings.preferredExecutor,
+              startedAt: new Date().toISOString(),
+              durationMs: 1200,
+              estimatedProgress: 16,
+              pendingInteractions: [],
+              steps: [{ id: 's0', type: 'thought', text: '正在分析任务需求与代码结构...', status: 'completed' }],
+              diffFiles: [],
+              reviewComments: [],
+            };
+            state.runs.unshift(nr);
+            return { ok: true, runId: nr.runId };
+          }
+        }
+        if (name === 'ac_pty_bootstrap') {
+          return { ok: true, panes: [{ paneId: 'pane-1', agent: 'codex', title: 'Codex TUI', status: 'idle', sandbox: 'workspace-write', humanOwned: false }] };
+        }
+        return { ok: true };
+      },
+    };
+  })();
+
+  /* ==================== APP STATE ==================== */
+  const bridge = new McpAppBridge();
+  const S = {
+    view: 'monitor', // 'monitor' | 'analytics' | 'terminal'
+    cardTab: 'steps', // 'steps' | 'diff' | 'plan'
+    collapsedCard: false,
+    narrowOpen: false,
+    expandedCmds: new Set(),
+    editingLineKey: '',
+    search: '',
+    seq: 0,
+    cwd: '',
+    settings: {
+      preferredExecutor: 'codex',
+      codexSpeed: 'inherit',
+      codexModel: '',
+      codexEffort: 'inherit',
+      defaultSandbox: 'workspace-write',
+      approvalPolicy: 'never',
+      ephemeralThreads: false,
+      theme: 'auto',
+      lang: 'zh',
+      autoFollow: true,
+    },
+    groups: [],
+    runs: [],
+    activeRunId: '',
+    activeRun: null,
+    quota: null,
+    models: [],
+    codexConfig: null,
+    telemetry: null,
+    chartMetric: 'calls', // 'calls' | 'tokens'
+    ptyPanes: [],
+    hostTheme: 'light',
+    pollTimer: null,
+    tickTimer: null,
+    lastRenderSig: '',
+  };
+
+  /* ==================== HELPERS ==================== */
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) =>
+    String(s ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+  function t(key) {
+    const lang = S.settings.lang === 'en' ? 'en' : 'zh';
+    return (I18N[lang] && I18N[lang][key]) || I18N.zh[key] || key;
+  }
+
+  let toastTimer = null;
+  function showToast(msg, error = false) {
+    const el = $('toast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.toggle('error', error);
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), error ? 6000 : 3500);
+  }
+
+  function fmtDuration(ms, pending = false) {
+    const time = Math.max(0, Number(ms) || 0);
+    if (time === 0) return pending ? '0ms' : '<1秒';
+    if (time < 1000) return `${Math.round(time)}ms`;
+    const sec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+    if (sec < 60) return S.settings.lang === 'en' ? `${sec}s` : `${sec}秒`;
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return S.settings.lang === 'en' ? `${m}m ${String(s).padStart(2, '0')}s` : `${m}分${String(s).padStart(2, '0')}秒`;
+  }
+
+  function formatCommandDisplay(cmd) {
+    const raw = String(cmd ?? '');
+    const match = raw.match(/^\s*(?:\/[\w./-]+\/|\/)?(?:zsh|bash|sh)\s+-(?:lc|cl|c)\s+([\s\S]+)$/);
+    if (!match) return raw;
+    const body = match[1].trim();
+    if (body.startsWith("'") || body.startsWith('"')) {
+      const tokens = body.match(/'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\[\s\S]/g);
+      if (tokens?.join('') === body) {
+        return tokens.map((token) => token.startsWith("'") ? token.slice(1, -1)
+          : token.startsWith('"') ? token.slice(1, -1).replace(/\\(["\\`$]|\n)/g, (_, char) => char === '\n' ? '' : char)
+          : token.slice(1)).join('');
+      }
+    }
+    return body;
+  }
+
+  function renderMarkdown(md) {
+    // Escape every source fragment before adding generated markup.
+    function inline(source, depth = 0, allowLinks = true) {
+      if (depth >= 5) return esc(source);
+      const tokens = /(?<code>(?<ticks>`+)(?<codeText>.+?)\k<ticks>(?!`))|\\\((?<latex>.+?)\\\)|(?<![\\$])\$(?<math>[^\s$](?:[^$\n]*?[^\s$])?)\$(?![\d$])|\[(?<label>[^\]\n]+)\]\((?<target><[^>\n]+>|(?:[^()\n]|\([^()\n]*\))+)\)|(?<style>\*\*|~~|\*)(?<styled>\S(?:.*?\S)?)\k<style>|\\(?<literal>[*`$~\\])/g;
+      let html = '';
+      let offset = 0;
+      for (const match of source.matchAll(tokens)) {
+        html += esc(source.slice(offset, match.index));
+        offset = match.index + match[0].length;
+        const { code, codeText, latex, math, label, target, style, styled, literal } = match.groups;
+        if (code) {
+          html += `<code>${esc(codeText)}</code>`;
+        } else if (latex || math) {
+          html += `<span class="md-math">${esc(latex || math)}</span>`;
+        } else if (label) {
+          const text = inline(label, depth + 1, false);
+          const angleTarget = target.trim().match(/^<(.+)>$/);
+          const url = angleTarget?.[1] || target.trim().replace(/\s+["'][^"']*["']$/, '');
+          const file = url.match(/^([^:\x00-\x1f\x7f]+?)(?::([1-9]\d*))?$/);
+          if (allowLinks && /^https?:\/\/[^\s\\]+$/i.test(url)) {
+            html += `<button type="button" class="md-link" data-open-url="${esc(url)}">${text}</button>`;
+          } else if (allowLinks && file && !/^(?:\/\/|[\\#?&])|[\\<>]/.test(file[1])) {
+            const line = file[2] ? ` data-open-line="${esc(file[2])}"` : '';
+            const labelLine = file[2] && !label.endsWith(':' + file[2]) ? `:${esc(file[2])}` : '';
+            html += `<button type="button" class="md-link" data-open-file="${esc(file[1])}"${line}>${text}${labelLine}</button>`;
+          } else {
+            html += text;
+          }
+        } else if (style) {
+          const tag = style === '**' ? 'strong' : style === '~~' ? 'del' : 'em';
+          html += `<${tag}>${inline(styled, depth + 1, allowLinks)}</${tag}>`;
+        } else {
+          html += esc(literal);
+        }
+      }
+      return html + esc(source.slice(offset));
+    }
+
+    const tableCells = (line) => line.trim().replace(/^\||(?<!\\)\|$/g, '')
+      .split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, '|'));
+    const listItem = (line) => line.match(/^ {0,3}([-*+]|\d+\.)\s+(.+)$/);
+    const rule = (line) => /^ {0,3}(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$/.test(line);
+    const fence = (line) => line.match(/^ {0,3}(`{3,}|~{3,})(?:\s*([\w+-]+))?.*$/);
+    const heading = (line) => line.match(/^ {0,3}(#{1,4})[ \t]+(.+?)\s*#*\s*$/);
+    const startsTable = (line, next) => line.includes('|') && Boolean(next)
+      && tableCells(line).length === tableCells(next).length
+      && tableCells(next).every((cell) => /^:?-{3,}:?$/.test(cell));
+
+    function blocks(lines, depth = 0) {
+      const output = [];
+      for (let i = 0; i < lines.length;) {
+        const line = lines[i++];
+        if (!line.trim()) continue;
+        const fenced = fence(line);
+        const title = heading(line);
+        const list = listItem(line);
+        if (fenced) {
+          const end = new RegExp('^ {0,3}' + fenced[1][0] + '{' + fenced[1].length + ',}\\s*$');
+          const code = [];
+          while (i < lines.length && !end.test(lines[i])) code.push(lines[i++]);
+          if (i < lines.length) i++;
+          output.push(`<pre><code${fenced[2] ? ` class="language-${esc(fenced[2])}"` : ''}>${esc(code.join('\n'))}</code></pre>`);
+        } else if (title) {
+          const level = title[1].length;
+          output.push(`<h${level}>${inline(title[2])}</h${level}>`);
+        } else if (rule(line)) {
+          output.push('<hr>');
+        } else if (/^ {0,3}>/.test(line) && depth < 8) {
+          const quote = [line.replace(/^ {0,3}> ?/, '')];
+          while (i < lines.length && /^ {0,3}>/.test(lines[i])) quote.push(lines[i++].replace(/^ {0,3}> ?/, ''));
+          output.push(`<blockquote>${blocks(quote, depth + 1)}</blockquote>`);
+        } else if (startsTable(line, lines[i])) {
+          const headers = tableCells(line);
+          const aligns = tableCells(lines[i++]).map((cell) => cell.endsWith(':') ? cell.startsWith(':') ? 'center' : 'right' : 'left');
+          const row = (cells, tag) => '<tr>' + headers.map((_, col) =>
+            `<${tag} style="text-align:${aligns[col]}">${inline(cells[col] || '')}</${tag}>`).join('') + '</tr>';
+          const rows = [];
+          while (i < lines.length && lines[i].includes('|') && !fence(lines[i]) && !heading(lines[i])) rows.push(row(tableCells(lines[i++]), 'td'));
+          output.push(`<div class="md-table"><table><thead>${row(headers, 'th')}</thead><tbody>${rows.join('')}</tbody></table></div>`);
+        } else if (list) {
+          const ordered = list[1].endsWith('.');
+          const tag = ordered ? 'ol' : 'ul';
+          const start = ordered && Number.parseInt(list[1], 10) !== 1 ? ` start="${Number.parseInt(list[1], 10)}"` : '';
+          const entries = [list[2]];
+          while (i < lines.length && !rule(lines[i])) {
+            const next = listItem(lines[i]);
+            if (!next || next[1].endsWith('.') !== ordered) break;
+            entries.push(next[2]);
+            i++;
+          }
+          output.push(`<${tag}${start}>${entries.map((item) => `<li>${inline(item)}</li>`).join('')}</${tag}>`);
+        } else {
+          const paragraph = [line];
+          while (i < lines.length && lines[i].trim() && !fence(lines[i]) && !heading(lines[i])
+            && !listItem(lines[i]) && !rule(lines[i]) && !/^ {0,3}>/.test(lines[i])
+            && !startsTable(lines[i], lines[i + 1])) paragraph.push(lines[i++]);
+          output.push(`<p>${paragraph.map(inlineLine).join('\n')}</p>`);
+        }
+      }
+      return output.join('');
+    }
+
+    const inlineLine = (line) => inline(line) + (line.endsWith('  ') ? '<br>' : '');
+    return blocks(String(md ?? '').split(/\r\n?|\n/));
+  }
+
+  function fmtTimeHHMM(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+
+  function fmtCountdown(resetsAtSec) {
+    if (!resetsAtSec) return '--';
+    const diff = Math.max(0, resetsAtSec - Math.floor(Date.now() / 1000));
+    const d = Math.floor(diff / 86400);
+    const h = Math.floor((diff % 86400) / 3600);
+    const m = Math.floor((diff % 3600) / 60);
+    if (d > 0) return S.settings.lang === 'en' ? `${d}d ${h}h` : `${d}天 ${h}小时后重置`;
+    return S.settings.lang === 'en' ? `${h}h ${m}m` : `${h}h ${m}m 后重置`;
+  }
+
+  function fmtTokens(n) {
+    const num = Number(n || 0);
+    if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(2)}M`;
+    if (num >= 1_000) return `${(num / 1_000).toFixed(1)}K`;
+    return String(num);
+  }
+
+  function applyTheme() {
+    const pref = S.settings.theme || 'auto';
+    const resolved = pref === 'auto' ? S.hostTheme || 'light' : pref;
+    document.documentElement.setAttribute('data-theme', resolved);
+    $('btn-theme').textContent = resolved === 'dark' ? '☀' : '☾';
+  }
+
+  function applyI18n() {
+    document.querySelectorAll('[data-i18n]').forEach((el) => {
+      el.textContent = t(el.dataset.i18n);
+    });
+    $('m-lang-val').textContent = S.settings.lang === 'en' ? 'EN' : '中文';
+    $('m-autofollow-val').textContent = S.settings.autoFollow ? (S.settings.lang === 'en' ? 'On' : '开') : (S.settings.lang === 'en' ? 'Off' : '关');
+  }
+
+  /* ==================== RENDER TOP BAR & QUOTA ==================== */
+  function renderTopBar() {
+    const exec = S.settings.preferredExecutor || 'codex';
+    document.querySelectorAll('#executor-seg .seg-btn').forEach((btn) => {
+      btn.classList.remove('active-codex', 'active-claude', 'active-auto');
+      if (btn.dataset.exec === exec) {
+        btn.classList.add(exec === 'claude' ? 'active-claude' : exec === 'auto' ? 'active-auto' : 'active-codex');
+      }
+    });
+
+    const isFast = S.settings.codexSpeed === 'fast';
+    $('btn-fast').classList.toggle('on', isFast);
+    $('btn-fast-inherit').style.display = S.settings.codexSpeed !== 'inherit' ? 'inline-flex' : 'none';
+    $('m-fast-inherit').style.display = S.settings.codexSpeed === 'inherit' ? 'none' : '';
+    $('fast-wrap').style.opacity = exec === 'claude' ? '0.45' : '1';
+
+    const effortBadge = S.settings.codexEffort && S.settings.codexEffort !== 'inherit'
+      ? S.settings.codexEffort === 'auto' ? '智能' : S.settings.codexEffort
+      : '';
+    const model = S.settings.codexModel || S.codexConfig?.model;
+    const effort = effortBadge || S.codexConfig?.reasoningEffort;
+    const provider = S.codexConfig?.modelProvider;
+    const mLabel = model
+      ? `${model}${effort ? ' · ' + effort : ''}${provider && provider !== 'openai' ? ' (' + provider + ')' : ''}`
+      : effortBadge ? `默认 · ${effortBadge}` : t('followConfig');
+    $('model-cfg-lbl').textContent = mLabel;
+
+    const anyActive = S.runs.some((r) => ['connecting', 'running', 'waiting_user'].includes(r.status));
+    $('sync-dot').className = `sync-dot ${anyActive ? 'busy' : ''}`;
+
+    // Sidebar view tabs
+    document.querySelectorAll('.nav-tab').forEach((tab) => {
+      tab.classList.toggle('active', tab.dataset.view === S.view);
+    });
+  }
+
+  function renderQuota() {
+    const q = S.quota;
+    const arc = $('quota-arc');
+    const pctEl = $('quota-pct');
+    const provider = S.codexConfig?.modelProvider;
+    const custom = q?.customProvider || ((!q?.available || !q.primary) && provider && provider.toLowerCase() !== 'openai' ? provider : '');
+    $('btn-quota').classList.toggle('quota-custom', Boolean(custom));
+    $('btn-quota').title = custom ? `当前模型源：${custom}` : 'Codex 额度';
+    if (!q || !q.available || !q.primary) {
+      pctEl.textContent = custom ? (custom.length > 14 ? '自定义源' : custom) : '--%';
+      arc.setAttribute('stroke-dashoffset', '62.83');
+      arc.setAttribute('stroke', 'var(--ink-muted)');
+      $('quota-plan-badge').textContent = custom ? '自定义源' : 'CLI';
+      const detail = custom
+        ? `当前使用自定义模型源（${custom}），ChatGPT 官方 5h/7d 额度接口不适用`
+        : q?.error || '正在读取官方 Codex 订阅额度…';
+      $('quota-pop-body').innerHTML = `<p style="color:var(--ink-secondary)">${esc(detail)}</p>
+        <button class="pill-btn" id="btn-quota-refresh">↻ 刷新</button>`;
+      positionPopover();
+      return;
+    }
+    const rem = q.primary.remainingPercent;
+    const used = q.primary.usedPercent;
+    const color = used >= 90 ? '#d94d42' : used >= 70 ? '#e08d28' : '#2c9a68';
+    const circ = 62.83;
+    arc.setAttribute('stroke', color);
+    arc.setAttribute('stroke-dashoffset', String((circ * (1 - rem / 100)).toFixed(2)));
+    pctEl.textContent = `${rem}%`;
+    $('quota-plan-badge').textContent = String(q.planType || 'PRO').toUpperCase();
+
+    const w2 = q.secondary;
+    const c2 = w2 ? (w2.usedPercent >= 90 ? '#d94d42' : w2.usedPercent >= 70 ? '#e08d28' : '#3a6678') : '#3a6678';
+    $('quota-pop-body').innerHTML = `
+      <div class="quota-row">
+        <div class="quota-row-top"><span>5 小时滑动窗口</span><strong>剩 ${rem}%</strong></div>
+        <div class="quota-bar"><div class="quota-bar-fill" style="width:${rem}%;background:${color}"></div></div>
+        <div style="font-size:10.5px;color:var(--ink-muted);margin-top:3px">已用 ${used}% · ${esc(fmtCountdown(q.primary.resetsAtSec))}</div>
+      </div>
+      ${w2 ? `
+      <div class="quota-row">
+        <div class="quota-row-top"><span>7 天周额度</span><strong>剩 ${w2.remainingPercent}%</strong></div>
+        <div class="quota-bar"><div class="quota-bar-fill" style="width:${w2.remainingPercent}%;background:${c2}"></div></div>
+        <div style="font-size:10.5px;color:var(--ink-muted);margin-top:3px">已用 ${w2.usedPercent}% · ${esc(fmtCountdown(w2.resetsAtSec))}</div>
+      </div>` : ''}
+      <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--ink-muted);border-top:1px solid var(--border-soft);padding-top:8px">
+        <span>重置券：${q.resetCreditsCount || 0} 次</span>
+        <button class="pill-btn" id="btn-quota-refresh">↻ 刷新</button>
+      </div>
+    `;
+    positionPopover();
+  }
+
+  /* ==================== RENDER SIDEBAR ==================== */
+  function renderSidebar() {
+    const listEl = $('sidebar-list');
+    const q = S.search.trim().toLowerCase();
+    const groups = S.groups || [];
+    if (groups.length === 0) {
+      S.sidebarHtml = '';
+      listEl.innerHTML = `<div style="padding:20px 10px;text-align:center;color:var(--ink-muted);font-size:12px">暂无历史派单</div>`;
+      return;
+    }
+
+    let html = '';
+    for (const g of groups) {
+      const matched = (g.runs || []).filter(
+        (r) => !q || String(r.title || '').toLowerCase().includes(q) || String(g.projectName || '').toLowerCase().includes(q),
+      );
+      if (matched.length === 0) continue;
+      html += `
+        <div class="group-header">
+          <span>▾ 📁 ${esc(g.projectName)}</span>
+          <span class="group-count">
+            ${g.activeCount > 0 ? `<span class="status-dot running"></span>` : ''}
+            ${matched.length}
+          </span>
+        </div>
+      `;
+      for (const r of matched) {
+        const selected = S.activeRun && S.activeRun.runId === r.runId ? 'selected' : '';
+        const dotCls = r.status === 'running' && r.executor === 'claude' ? 'running-claude' : r.status;
+        const icon = r.executor === 'claude' ? '◈' : r.executor === 'orchestrate' ? '⚡' : '⚙';
+        html += `
+          <div class="run-item ${selected}" data-run-id="${esc(r.runId)}">
+            <div class="run-item-top">
+              <div class="run-item-title">${esc(r.title)}</div>
+              <span class="status-dot ${esc(dotCls)}"></span>
+            </div>
+            <div class="run-item-meta">
+              <span>✦→${icon}</span>
+              <span>${esc(fmtTimeHHMM(r.startedAt))}</span>
+              <span>·</span>
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.model || r.executor)}</span>
+            </div>
+          </div>
+        `;
+      }
+    }
+    const content = html || `<div style="padding:20px 10px;text-align:center;color:var(--ink-muted);font-size:12px">无匹配结果</div>`;
+    if (content !== S.sidebarHtml) {
+      S.sidebarHtml = content;
+      listEl.innerHTML = content;
+    }
+  }
+
+  /* ==================== RENDER DIFF WITH INLINE COMMENTS ==================== */
+  function renderDiffTab(run) {
+    const files = run.diffFiles || [];
+    const unresolved = (run.reviewComments || []).filter((c) => !c.resolved);
+    let html = '';
+
+    if (unresolved.length > 0) {
+      html += `
+        <div class="rework-bar">
+          <span style="font-size:12px;font-weight:600;color:var(--codex-accent)">📝 已添加 ${unresolved.length} 条行内评审意见</span>
+          <div style="display:flex;gap:6px">
+            <button class="btn-ghost" id="btn-quote-comments">引用回主对话</button>
+            <button class="btn-primary" id="btn-rework-comments">打回 Codex 原会话返工</button>
+          </div>
+        </div>
+      `;
+    }
+
+    if (run.worktreePath) {
+      html += `
+        <div class="meta-strip">
+          <span>🌿 隔离工作树分支：<code>${esc(run.branch || 'worktree')}</code></span>
+          <div style="display:flex;gap:6px">
+            <button class="pill-btn" data-wt-act="apply_worktree">合并回主分支</button>
+            <button class="pill-btn" data-wt-act="prune_worktree">清理副本</button>
+          </div>
+        </div>
+      `;
+    }
+
+    if (files.length === 0) {
+      html += `
+        <div style="padding:22px;text-align:center;color:var(--ink-muted);font-size:12px">
+          当前暂无捕获到的文件 Diff
+          <div style="margin-top:8px"><button class="btn-ghost" id="btn-refresh-diff">↻ 从工作区抓取 Git Diff</button></div>
+        </div>
+      `;
+      return html;
+    }
+
+    for (const f of files) {
+      const lines = String(f.diff || '').split(/\r?\n/);
+      let newLn = 0;
+      let linesHtml = '';
+      for (let idx = 0; idx < lines.length; idx += 1) {
+        const raw = lines[idx];
+        if (raw.startsWith('diff --git') || raw.startsWith('--- ') || raw.startsWith('+++ ') || raw.startsWith('index ')) continue;
+        let cls = '';
+        let lnDisplay = '';
+        let canComment = false;
+        if (raw.startsWith('@@')) {
+          cls = 'hunk';
+          const m = raw.match(/\+(\d+)/);
+          if (m) newLn = Number(m[1]) - 1;
+        } else if (raw.startsWith('+')) {
+          cls = 'add';
+          newLn += 1;
+          lnDisplay = String(newLn);
+          canComment = true;
+        } else if (raw.startsWith('-')) {
+          cls = 'del';
+          lnDisplay = '·';
+        } else {
+          newLn += 1;
+          lnDisplay = String(newLn);
+          canComment = true;
+        }
+        const lineKey = `${f.path}:${newLn}`;
+        linesHtml += `
+          <div class="diff-line ${cls}">
+            <span class="diff-ln">${lnDisplay}</span>
+            <span class="diff-code">${esc(raw)}</span>
+            ${canComment ? `<button class="diff-add-cmt" data-cmt-file="${esc(f.path)}" data-cmt-line="${newLn}">+ 批注</button>` : ''}
+          </div>
+        `;
+        // Render existing comments anchored on this line
+        const anchored = (run.reviewComments || []).filter((c) => !c.resolved && c.path === f.path && Number(c.line) === newLn);
+        for (const c of anchored) {
+          linesHtml += `
+            <div class="inline-cmt">
+              <span><strong>L${c.line}</strong> · ${esc(c.text)}</span>
+              <button class="icon-btn" style="width:20px;height:20px" data-del-cmt="${esc(c.id)}" title="删除批注">✕</button>
+            </div>
+          `;
+        }
+        if (S.editingLineKey === lineKey && canComment) {
+          linesHtml += `
+            <div class="inline-cmt" style="gap:6px">
+              <input class="composer-input" id="inline-cmt-input" style="padding:5px 8px;font-size:12px" placeholder="输入 L${newLn} 评审修改建议..." />
+              <button class="btn-primary" style="padding:4px 9px;font-size:11px" id="inline-cmt-save" data-f="${esc(f.path)}" data-l="${newLn}">保存</button>
+              <button class="btn-ghost" style="padding:4px 8px;font-size:11px" id="inline-cmt-cancel">取消</button>
+            </div>
+          `;
+        }
+      }
+
+      html += `
+        <div class="diff-file">
+          <div class="diff-file-head">
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(f.path)}</span>
+            <div style="display:flex;align-items:center;gap:8px;flex-shrink:0">
+              <span class="diff-stats"><span class="diff-add-num">+${f.additions || 0}</span> <span class="diff-del-num">-${f.deletions || 0}</span></span>
+              <button class="pill-btn" data-open-file="${esc(f.path)}">打开</button>
+            </div>
+          </div>
+          <div class="diff-lines">${linesHtml}</div>
+        </div>
+      `;
+    }
+    return html + `<button class="btn-ghost" id="btn-refresh-diff">↻ 从工作区抓取 Git Diff</button>`;
+  }
+
+  /* ==================== RENDER MAIN STAGE ==================== */
+  function renderMonitorView() {
+    const inner = $('stage-inner');
+    const composer = $('composer');
+    const run = S.activeRun;
+
+    if (!run) {
+      composer.style.display = 'none';
+      inner.innerHTML = `
+        <div class="empty-state">
+          <div style="font-size:32px">✦</div>
+          <div style="font-size:15px;font-weight:700;color:var(--ink-primary)">${t('emptyTitle')}</div>
+          <div style="font-size:12.5px;max-width:340px">${t('emptySub')}</div>
+          <button class="btn-primary" id="empty-new-btn">+ 立即发起派单</button>
+        </div>
+      `;
+      return;
+    }
+
+    const isActive = ['queued', 'connecting', 'running', 'waiting_user'].includes(run.status);
+    const themeCls = run.executor === 'claude' ? 'theme-claude' : run.executor === 'orchestrate' ? 'theme-orchestrate' : '';
+    const badgeCls =
+      run.status === 'running'
+        ? run.executor === 'claude'
+          ? 'running-claude'
+          : run.executor === 'orchestrate'
+            ? 'running-orch'
+            : 'running'
+        : run.status;
+    const statusText =
+      run.status === 'waiting_user'
+        ? '等你回复'
+        : run.status === 'completed'
+          ? '已完成'
+          : run.status === 'cancelled'
+            ? '已中止'
+            : run.status === 'failed'
+              ? '失败'
+              : '执行中';
+    const stageText = (S.settings.lang === 'en' ? run.phaseLabel?.en : run.phaseLabel?.zh) || run.phase;
+    const cmds = (run.steps || []).filter((s) => s.type === 'command');
+    const files = run.diffFiles || [];
+    const plans = run.plan || [];
+
+    // Pending interactions HTML
+    let interactionsHtml = '';
+    for (const inter of run.pendingInteractions || []) {
+      if (inter.kind === 'user_input' && (inter.questions || []).length > 0) {
+        const qHtml = inter.questions
+          .map(
+            (q) => `
+          <div style="margin-bottom:6px">
+            <div style="font-weight:600;font-size:12px;margin-bottom:4px">${esc(q.question || q.header)}</div>
+            ${
+              (q.options || []).length > 0
+                ? `<div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:4px">${q.options
+                    .map((o) => `<button class="pill-btn" data-q-pick="${esc(inter.interactionId)}" data-q-id="${esc(q.id)}" data-q-val="${esc(o.label)}">${esc(o.label)}</button>`)
+                    .join('')}</div>`
+                : ''
+            }
+            <input class="composer-input" data-q-input="${esc(inter.interactionId)}:${esc(q.id)}" placeholder="输入自定义回复..." style="width:100%;padding:6px 9px;font-size:12px" />
+          </div>
+        `,
+          )
+          .join('');
+        interactionsHtml += `
+          <div class="interaction-card">
+            <div class="interaction-title">💬 ${esc(inter.title)}</div>
+            ${qHtml}
+            <div class="interaction-actions">
+              <button class="btn-primary" data-submit-question="${esc(inter.interactionId)}">提交回复</button>
+            </div>
+          </div>
+        `;
+      } else {
+        interactionsHtml += `
+          <div class="interaction-card">
+            <div class="interaction-title">🛡 ${esc(inter.title)}</div>
+            ${inter.command ? `<div class="interaction-cmd">$ ${esc(inter.command)}</div>` : ''}
+            ${inter.reason ? `<div style="font-size:12px;color:var(--ink-secondary)">${esc(inter.reason)}</div>` : ''}
+            <div class="interaction-actions">
+              <button class="btn-primary" data-approve="${esc(inter.interactionId)}" data-decision="accept">允许本次</button>
+              <button class="btn-ghost" data-approve="${esc(inter.interactionId)}" data-decision="acceptForSession">本会话始终允许</button>
+              <button class="btn-danger" data-approve="${esc(inter.interactionId)}" data-decision="decline">拒绝</button>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    // Steps Tab HTML
+    let stepsHtml = '';
+    for (const step of run.steps || []) {
+      if (step.type === 'thought') {
+        stepsHtml += `
+          <div class="thought-box">
+            <span style="opacity:.65;flex-shrink:0">💭</span>
+            <div style="white-space:pre-wrap;word-break:break-word">${esc(step.text)}</div>
+          </div>
+        `;
+      } else if (step.type === 'command' || step.type === 'review') {
+        const isCmdRun = step.status === 'running' || step.status === 'inProgress';
+        const isCmdFail = step.status === 'failed';
+        const pillCls = isCmdRun ? 'running' : isCmdFail ? 'err' : 'ok';
+        const cmdSec = fmtDuration(step.durationMs || (isCmdRun && step.startedAt ? Date.now() - Date.parse(step.startedAt) : 0), isCmdRun);
+        const pillText = isCmdRun ? `${t('waitingResult')} ${cmdSec}` : isCmdFail ? `${t('failed')} · ${cmdSec}` : `${t('passed')} · ${cmdSec}`;
+        const expanded = S.expandedCmds.has(step.id);
+        stepsHtml += `
+          <div class="cmd-card">
+            <button type="button" class="cmd-head" data-toggle-cmd="${esc(step.id)}" aria-expanded="${expanded}">
+              <div class="cmd-left">
+                <span class="cmd-prompt">${step.type === 'review' ? '⚔' : '$'}</span>
+                <span class="cmd-prefix">${step.type === 'review' ? '' : t('cmdCalled')}</span>
+                <span class="cmd-text">${esc(formatCommandDisplay(step.command))}</span>
+              </div>
+              <span class="cmd-pill ${pillCls}">${esc(pillText)}</span>
+            </button>
+            ${isCmdRun ? `<div class="cmd-subbar"><div class="cmd-subbar-fill"></div></div>` : ''}
+            ${expanded ? `<div class="cmd-output"><strong>原始命令</strong>
+<div>${esc(step.command)}</div><strong>退出码 ${esc(step.exitCode ?? '—')} · 耗时 ${esc(cmdSec)}</strong>
+<div>${esc(step.output || (isCmdRun ? '（等待标准输出）' : '(命令无标准输出 · exit ' + (step.exitCode ?? '—') + ')'))}</div></div>` : ''}
+          </div>
+        `;
+      } else if (step.type === 'steer') {
+        stepsHtml += `
+          <div class="steer-row">
+            <div class="steer-row-title">${esc(step.title || '回复 / 纠偏')}</div>
+            <div>${esc(step.text)}</div>
+          </div>
+        `;
+      } else {
+        stepsHtml += `
+          <div style="font-size:11.5px;color:var(--ink-secondary);padding:3px 6px;display:flex;align-items:center;gap:6px">
+            <span>${step.type === 'file' ? '✎' : '•'}</span>
+            <span>${esc(step.title || '')}</span>
+          </div>
+        `;
+      }
+    }
+    if (!stepsHtml) {
+      stepsHtml = `<div style="font-size:12px;color:var(--ink-muted);padding:8px 4px">正在等待执行器流式事件...</div>`;
+    }
+
+    // Plan Tab HTML
+    const planHtml = plans.length
+      ? plans
+          .map((p) => {
+            const ic = p.status === 'completed' ? '✓' : p.status === 'inProgress' ? '◔' : '○';
+            const clr = p.status === 'completed' ? 'var(--ok-ink)' : p.status === 'inProgress' ? 'var(--codex-accent)' : 'var(--ink-muted)';
+            return `<div style="display:flex;gap:8px;align-items:flex-start;padding:4px 2px;font-size:12.5px"><span style="color:${clr};font-weight:700">${ic}</span><span>${esc(p.step)}</span></div>`;
+          })
+          .join('')
+      : `<div style="font-size:12px;color:var(--ink-muted);padding:12px">当前任务未生成显式步骤清单</div>`;
+
+    const tabContentHtml =
+      S.cardTab === 'diff' ? renderDiffTab(run) : S.cardTab === 'plan' ? planHtml : stepsHtml;
+
+    // Context & Session Health bar
+    const tu = run.tokenUsage || {};
+    const ctxPct = Math.min(100, Math.round((run.sessionHealth?.ctxRatio || 0) * 100));
+    const cachePct = typeof tu.cacheHitRate === 'number' ? `${Math.round(tu.cacheHitRate * 100)}%` : '--';
+    const healthWarn = run.sessionHealth?.level && run.sessionHealth.level !== 'ok';
+
+    const execDisplay = run.executor === 'claude' ? 'Claude' : run.executor === 'orchestrate' ? '三方编排' : 'Codex';
+    const codexSvg = `<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M22.28 9.82a5.98 5.98 0 0 0-.52-4.91 6.05 6.05 0 0 0-6.51-2.9A6.07 6.07 0 0 0 4.98 4.18a5.98 5.98 0 0 0-4 2.9 6.05 6.05 0 0 0 .74 7.1 5.98 5.98 0 0 0 .51 4.91 6.05 6.05 0 0 0 6.51 2.9A5.98 5.98 0 0 0 13.26 24a6.06 6.06 0 0 0 5.77-4.2 5.99 5.99 0 0 0 4-2.9 6.06 6.06 0 0 0-.75-7.08zm-9.02 12.61a4.48 4.48 0 0 1-2.88-1.04l.14-.08 4.78-2.76a.79.79 0 0 0 .39-.68v-6.74l2.02 1.17a.07.07 0 0 1 .04.05v5.58a4.5 4.5 0 0 1-4.49 4.5zM3.6 18.3a4.47 4.47 0 0 1-.53-3.01l.14.09 4.78 2.76a.77.77 0 0 0 .78 0l5.84-3.37v2.33a.08.08 0 0 1-.03.06L9.74 19.95a4.5 4.5 0 0 1-6.14-1.65zM2.34 7.9a4.49 4.49 0 0 1 2.37-1.97V11.6a.77.77 0 0 0 .39.68l5.81 3.35-2.02 1.17a.08.08 0 0 1-.07 0l-4.84-2.79A4.5 4.5 0 0 1 2.34 7.9zm16.6 3.86-5.84-3.37 2.02-1.16a.08.08 0 0 1 .07 0l4.83 2.79a4.49 4.49 0 0 1-.68 8.1v-5.68a.79.79 0 0 0-.4-.68zm2.01-3.02-.14-.09-4.77-2.78a.78.78 0 0 0-.79 0L9.41 9.23V6.9a.07.07 0 0 1 .03-.06l4.83-2.79a4.5 4.5 0 0 1 6.68 4.66zM8.31 12.86l-2.02-1.16a.08.08 0 0 1-.04-.06V6.07a4.5 4.5 0 0 1 7.38-3.45l-.14.08-4.78 2.76a.79.79 0 0 0-.39.68zm1.1-2.37 2.6-1.5 2.6 1.5v3l-2.6 1.5-2.6-1.5z"/></svg>`;
+    const agySvg = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><g clip-path="url(#agy-arch-clip)"><rect x="0" y="0" width="24" height="24" fill="url(#agy-base-grad)"/><rect x="0" y="0" width="24" height="24" fill="url(#agy-yellow)"/><rect x="0" y="0" width="24" height="24" fill="url(#agy-blue)"/><rect x="0" y="0" width="24" height="24" fill="url(#agy-red)"/></g></svg>`;
+    const execIconHtml = run.executor === 'claude' ? '◈' : run.executor === 'orchestrate' ? '⚡' : codexSvg;
+
+    inner.innerHTML = `
+      <!-- Narrow Compact Dispatch Strip -->
+      <button type="button" class="narrow-dispatch-bar" id="narrow-strip" aria-expanded="${S.narrowOpen}" aria-controls="narrow-drawer">
+        <span class="narrow-dispatch-title">
+          <span style="display:inline-flex;align-items:center">${execIconHtml}</span>
+          <span>${esc(run.title)}</span>
+        </span>
+        <span class="round-chip">${run.roundNumber || 1}轮 ${S.narrowOpen ? '⌃' : '⌄'}</span>
+      </button>
+      ${S.narrowOpen ? `<div class="narrow-drawer meta-strip" id="narrow-drawer">
+        ${S.runs.length > 1 ? `<div class="narrow-run-list">${S.runs.map((entry) => `<button type="button" class="pill-btn" data-run-id="${esc(entry.runId)}"
+          aria-pressed="${entry.runId === run.runId}">${esc(entry.title)}</button>`).join('')}</div>` : ''}
+        <pre>${esc(run.prompt || run.title)}</pre>
+      </div>` : ''}
+
+      <!-- Wide Right-Aligned Dispatch Bubble -->
+      <div class="agy-bubble-row">
+        <div class="agy-bubble-meta">
+          <span>${esc(fmtTimeHHMM(run.startedAt))}</span>
+          <span class="agy-round-tag">第 ${run.roundNumber || 1} 轮派单</span>
+          <span style="font-weight:600;color:var(--ink-primary)">Antigravity</span>
+          <span class="agy-mini-badge">${agySvg}</span>
+        </div>
+        <div class="agy-bubble">${esc(run.prompt || run.title)}</div>
+      </div>
+
+      <!-- Executor Header -->
+      <div class="exec-header">
+        <span class="exec-avatar">${execIconHtml}</span>
+        <span class="exec-name">${esc(execDisplay)}</span>
+        <span class="exec-model">${esc(run.model || 'default')}${run.effort ? ` · ${esc(run.effort)}` : ''}${run.modelProvider && run.modelProvider !== 'openai' ? ` (${esc(run.modelProvider)})` : ''}${run.speed === 'fast' ? ' ⚡' : ''}</span>
+        <span class="state-badge ${esc(badgeCls)}"><span class="status-dot ${esc(badgeCls)}"></span>${esc(statusText)}</span>
+        ${!isActive ? `<button class="pill-btn" style="margin-left:auto" id="btn-del-run" title="删除此记录">🗑</button>` : ''}
+      </div>
+
+      ${interactionsHtml}
+
+      <!-- SIGNATURE STICKY PROGRESS CARD -->
+      <section class="progress-card ${themeCls} state-${esc(run.status)}">
+        <div class="progress-sticky">
+          <div class="progress-top">
+            <div class="progress-stage">
+              ${isActive ? `<span class="spinner"></span>` : run.status === 'completed' ? `<span style="color:var(--ok-ink);font-weight:800">✓</span>` : `<span style="color:var(--err-ink);font-weight:800">×</span>`}
+              <span class="progress-stage-text">${esc(stageText)}</span>
+            </div>
+            <div class="progress-right">
+              <span class="elapsed-timer" id="live-elapsed">${esc(fmtDuration(run.durationMs))}</span>
+              <button class="icon-btn" style="width:22px;height:22px" id="btn-collapse-card">${S.collapsedCard ? '▾' : '▴'}</button>
+            </div>
+          </div>
+          <div class="spark-track">
+            <div class="spark-fill ${isActive ? 'active' : ''}" id="live-spark" style="width:${run.estimatedProgress || 5}%"></div>
+          </div>
+        </div>
+
+        ${
+          !S.collapsedCard
+            ? `
+          <div class="card-tabs">
+            <div class="card-tab-list">
+              <button class="card-tab ${S.cardTab === 'steps' ? 'active' : ''}" data-ctab="steps">${t('stepTab')} <span class="count-pill">${cmds.length}</span></button>
+              <button class="card-tab ${S.cardTab === 'diff' ? 'active' : ''}" data-ctab="diff">${t('diffTab')} <span class="count-pill">${files.length}</span></button>
+              ${plans.length > 0 ? `<button class="card-tab ${S.cardTab === 'plan' ? 'active' : ''}" data-ctab="plan">${t('planTab')} <span class="count-pill">${plans.filter((p) => p.status === 'completed').length}/${plans.length}</span></button>` : ''}
+            </div>
+            ${run.threadId ? `<span style="font-size:10px;color:var(--ink-muted);font-family:var(--font-mono)">#${esc(run.threadId.slice(-8))}</span>` : ''}
+          </div>
+          <div class="card-body">${tabContentHtml}</div>
+        `
+            : ''
+        }
+      </section>
+
+      <!-- Streaming / Final Assistant Output -->
+      ${
+        run.finalOutput || run.streamText
+          ? `<div class="summary-box">${renderMarkdown(isActive ? (run.streamText || run.finalOutput) : (run.finalOutput || run.streamText))}</div>`
+          : ''
+      }
+      ${run.error ? `<div style="color:var(--err-ink);font-size:12px;background:var(--err-bg);padding:8px 11px;border-radius:10px">⚠ ${esc(run.error)}</div>` : ''}
+      ${
+        isActive
+          ? `<div class="typing-dots"><span class="dots-anim"><span></span><span></span><span></span></span><span>${esc(execDisplay)} ${t('summarizing')}</span></div>`
+          : ''
+      }
+
+      <!-- Token, Cache & 3-Trigger Session Health Strip -->
+      ${
+        tu.totalTokens > 0 || healthWarn || run.threadId || run.finalOutput || run.streamText
+          ? `
+        <div class="meta-strip ${healthWarn ? 'warn' : ''}">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span>Token ${fmtTokens(tu.totalTokens)}</span>
+            <span>· 缓存命中 ${cachePct}</span>
+            <span>· 上下文 <span class="ctx-bar"><span class="ctx-bar-fill" style="width:${ctxPct}%"></span></span> ${ctxPct}%</span>
+            ${tu.compactions ? `<span>· 已压缩 ${tu.compactions} 次</span>` : ''}
+          </div>
+          <div style="display:flex;gap:5px;flex-wrap:wrap">
+            ${run.threadId && run.executor === 'codex' ? `<button class="pill-btn" data-win-act="compact">压缩上下文</button><button class="pill-btn" data-win-act="fork">分叉线程</button>` : ''}
+            <button class="pill-btn" id="btn-quote-summary">引用回主对话</button>
+          </div>
+          ${healthWarn ? `<div style="width:100%;font-size:11px;margin-top:2px">⚠ ${esc((run.sessionHealth.reasons || []).join('；'))}</div>` : ''}
+        </div>
+      `
+          : ''
+      }
+    `;
+
+    // Update bottom composer
+    composer.style.display = 'flex';
+    $('composer-input').placeholder = isActive ? t('steerPlaceholder') : t('continuePlaceholder');
+    const sendBtn = $('btn-composer-send');
+    sendBtn.textContent = isActive ? t('sendSteer') : t('sendContinue');
+    sendBtn.className = `btn-primary ${run.executor === 'claude' ? 'claude' : run.executor === 'orchestrate' ? 'orch' : ''}`;
+    $('btn-composer-stop').style.display = isActive ? 'inline-flex' : 'none';
+    $('btn-composer-stop').textContent = t('stopRun');
+
+    restoreStageControls(run.runId);
+
+    if (S.settings.autoFollow && isActive && !S.narrowOpen && !S.editingLineKey && !run.pendingInteractions?.length && !S.expandedCmds.size) {
+      const sc = $('stage-scroll');
+      sc.scrollTop = sc.scrollHeight;
+    }
+  }
+
+  /* ==================== RENDER ANALYTICS VIEW ==================== */
+  async function renderAnalyticsView() {
+    $('composer').style.display = 'none';
+    const res = await bridge.callTool('ac_app_action', { action: 'telemetry', days: 7 });
+    const tel = res?.telemetry || { totalCalls: 0, successRate: 1, avgDurationMs: 0, totalTokens: 0, daily: [], modelMatrix: [] };
+    if (S.view !== 'analytics') return;
+    S.telemetry = tel;
+    const maxVal = Math.max(1, ...tel.daily.map((d) => (S.chartMetric === 'tokens' ? d.tokens : d.calls)));
+
+    $('stage-inner').innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <h3 style="margin:0;font-size:15px">近 7 天用量与模型效能统计</h3>
+        <div class="seg-pill">
+          <button class="seg-btn ${S.chartMetric === 'calls' ? 'active-codex' : ''}" id="ch-calls">调用数</button>
+          <button class="seg-btn ${S.chartMetric === 'tokens' ? 'active-codex' : ''}" id="ch-tokens">Token 量</button>
+        </div>
+      </div>
+      <div class="kpi-grid">
+        <div class="kpi-card"><div class="label-quiet">7 天总派单</div><div class="kpi-val">${tel.totalCalls}</div></div>
+        <div class="kpi-card"><div class="label-quiet">一次通过率</div><div class="kpi-val" style="color:var(--ok-ink)">${Math.round((tel.successRate || 0) * 100)}%</div></div>
+        <div class="kpi-card"><div class="label-quiet">平均耗时</div><div class="kpi-val">${fmtDuration(tel.avgDurationMs)}</div></div>
+        <div class="kpi-card"><div class="label-quiet">累计 Token</div><div class="kpi-val">${fmtTokens(tel.totalTokens)}</div></div>
+      </div>
+      <div class="kpi-card">
+        <div class="label-quiet" style="margin-bottom:4px">近 7 天趋势（${S.chartMetric === 'tokens' ? 'Tokens' : '调用次数'}）</div>
+        <div class="chart-bars">
+          ${tel.daily
+            .map((d) => {
+              const v = S.chartMetric === 'tokens' ? d.tokens : d.calls;
+              const pct = Math.max(4, Math.round((v / maxVal) * 100));
+              return `<div class="chart-col" title="${esc(d.date)}: ${v}"><div style="font-size:10px;color:var(--ink-muted)">${S.chartMetric === 'tokens' ? fmtTokens(v) : v}</div><div class="chart-bar" style="height:${pct}%"></div><div class="chart-lbl">${esc(d.date.slice(5))}</div></div>`;
+            })
+            .join('')}
+        </div>
+      </div>
+      <div class="kpi-card">
+        <div class="label-quiet" style="margin-bottom:8px">Model × Effort 经验路由矩阵</div>
+        ${
+          tel.modelMatrix.length === 0
+            ? `<div style="font-size:12px;color:var(--ink-muted)">完成几次派单后会自动积累各档位耗时与通过率。</div>`
+            : `<table style="width:100%;border-collapse:collapse;font-size:12px">
+                <thead><tr style="text-align:left;color:var(--ink-muted);border-bottom:1px solid var(--border-soft)">
+                  <th style="padding:5px">执行器 / 模型</th><th>档位</th><th>次数</th><th>均耗时</th><th>通过率</th>
+                </tr></thead>
+                <tbody>${tel.modelMatrix
+                  .map(
+                    (m) => `<tr style="border-bottom:1px solid var(--border-soft)">
+                  <td style="padding:6px 5px;font-family:var(--font-mono)">${esc(m.executor)} · ${esc(m.model)}</td>
+                  <td>${esc(m.effort)}</td><td>${m.calls}</td><td>${fmtDuration(m.avgDurationMs)}</td>
+                  <td style="color:var(--ok-ink);font-weight:600">${Math.round((m.successRate || 0) * 100)}%</td>
+                </tr>`,
+                  )
+                  .join('')}</tbody>
+              </table>`
+        }
+      </div>
+    `;
+
+  }
+
+  /* ==================== RENDER LIVE PTY TERMINAL SUMMARY VIEW ==================== */
+  async function renderTerminalView() {
+    $('composer').style.display = 'none';
+    let panes = [];
+    try {
+      const boot = await bridge.callTool('ac_pty_bootstrap', { cwd: S.cwd });
+      panes = Array.isArray(boot?.panes) ? boot.panes : [];
+    } catch (err) {
+      if (S.view !== 'terminal') return;
+      $('stage-inner').textContent = '无法读取终端状态';
+      throw err;
+    }
+    if (S.view !== 'terminal') return;
+    S.ptyPanes = panes;
+
+    $('stage-inner').innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+        <div>
+          <h3 style="margin:0;font-size:15px">原生 PTY 交互终端状态</h3>
+          <div style="font-size:12px;color:var(--ink-secondary)">需要全屏键盘接管 Codex / Claude 原生 TUI 时，在左侧栏或右上角 <code>+</code> 菜单打开 <strong>AC Terminal</strong> 即可（共享同一持久 PTY 守护进程）。</div>
+        </div>
+        <button class="btn-primary" id="btn-spawn-codex-pty">+ 启动 Codex TUI</button>
+      </div>
+      ${
+        panes.length === 0
+          ? `<div class="kpi-card" style="text-align:center;padding:28px;color:var(--ink-muted)">当前没有运行中的原生 PTY 终端窗格。</div>`
+          : panes
+              .map(
+                (p) => `
+          <div class="kpi-card" style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+            <div>
+              <div style="font-weight:700">${esc(p.title || p.agent)} <span class="count-pill">${esc(p.status || 'idle')}</span></div>
+              <div style="font-size:11.5px;color:var(--ink-muted);font-family:var(--font-mono)">${esc(p.paneId)} · ${esc(p.sandbox || '')}</div>
+            </div>
+            <div style="display:flex;gap:6px">
+              <button class="pill-btn ${p.humanOwned ? 'active' : ''}" data-pty-takeover="${esc(p.paneId)}" data-cur="${p.humanOwned ? '1' : '0'}">${p.humanOwned ? '接管中' : '人工接管'}</button>
+            </div>
+          </div>
+        `,
+              )
+              .join('')
+      }
+    `;
+
+  }
+
+  /* ==================== DATA POLLING & ACTIONS ==================== */
+  let pollInFlight = null;
+  let pollQueued = false;
+  let quotaInFlight = null;
+  let modelsInFlight = null;
+  let settingsRevision = 0;
+  let pointerInControls = false;
+  const runningActions = new Set();
+  const confirmations = new Map();
+  const answerDrafts = new Map();
+  let commentDraft = '';
+
+  function pollSnapshot(force = false) {
+    if (pollInFlight) {
+      if (force) pollQueued = true;
+      return pollInFlight;
+    }
+    pollInFlight = (async () => {
+      do {
+        pollQueued = false;
+        const requestedRun = S.activeRunId;
+        const revision = settingsRevision;
+        const snap = await bridge.callTool('ac_app_snapshot', {
+          cwd: S.cwd,
+          activeRunId: requestedRun,
+          sinceSeq: force ? 0 : S.seq,
+          includeAllProjects: true,
+        });
+        force = true;
+        if (snap.codexConfig && JSON.stringify(S.codexConfig) !== JSON.stringify(snap.codexConfig)) {
+          S.codexConfig = snap.codexConfig;
+          renderQuota();
+        }
+        $('sync-dot').classList.remove('offline');
+        if (requestedRun !== S.activeRunId) {
+          pollQueued = true;
+          continue;
+        }
+        if (!snap.unchanged) {
+          if (snap.seq) S.seq = snap.seq;
+          if (snap.cwd) S.cwd = snap.cwd;
+          if (snap.settings && revision === settingsRevision && !runningActions.has('settings')) {
+            S.settings = { ...S.settings, ...snap.settings };
+            applyTheme();
+            applyI18n();
+          }
+          S.groups = snap.groups || [];
+          S.runs = snap.runs || [];
+          S.activeRun = snap.activeRun || null;
+          S.activeRunId = S.activeRun?.runId || '';
+        }
+        renderTopBar();
+      } while (pollQueued);
+      redrawSnapshot();
+    })().catch((err) => {
+      $('sync-dot').className = 'sync-dot offline';
+      throw err;
+    }).finally(() => { pollInFlight = null; });
+    return pollInFlight;
+  }
+
+  function redrawSnapshot(force = false) {
+    if (!force && pointerInControls) return;
+    renderSidebar();
+    if (S.view !== 'monitor') return;
+    const focused = document.activeElement;
+    if (!force && focused?.matches('input, textarea') && $('stage-inner').contains(focused)) {
+      const bar = $('live-spark');
+      if (bar && S.activeRun) bar.style.width = `${S.activeRun.estimatedProgress || 5}%`;
+      return;
+    }
+    const sig = JSON.stringify([S.seq, S.activeRunId, S.activeRun?.estimatedProgress, S.cardTab, S.collapsedCard, S.narrowOpen, S.editingLineKey]);
+    if (force || sig !== S.lastRenderSig) {
+      S.lastRenderSig = sig;
+      renderMonitorView();
+    }
+  }
+
+  function refreshSnapshot() {
+    return pollSnapshot(true).catch((err) => showToast(`刷新 Monitor 失败：${err.message}`, true));
+  }
+
+  function fetchQuota(force = false) {
+    if (quotaInFlight) return quotaInFlight;
+    quotaInFlight = bridge.callTool('ac_app_quota', { cwd: S.cwd, force }).then((quota) => {
+      S.quota = quota;
+      if (quota.codexConfig) S.codexConfig = quota.codexConfig;
+      renderQuota();
+      renderTopBar();
+      if (!quota.available && !quota.customProvider && quota.error) throw new Error(quota.error);
+      return quota;
+    }).finally(() => { quotaInFlight = null; });
+    return quotaInFlight;
+  }
+
+  function fetchModels(force = false) {
+    if (modelsInFlight) return modelsInFlight;
+    modelsInFlight = bridge.callTool('ac_app_models', { cwd: S.cwd, force }).then((res) => {
+      S.models = Array.isArray(res.models) ? res.models : [];
+      if (res.codexConfig) S.codexConfig = res.codexConfig;
+      renderTopBar();
+      renderQuota();
+    }).finally(() => { modelsInFlight = null; });
+    return modelsInFlight;
+  }
+
+  async function runAction(key, button, label, work) {
+    if (runningActions.has(key)) return;
+    runningActions.add(key);
+    button?.setAttribute('aria-busy', 'true');
+    try {
+      const message = await work();
+      if (message) showToast(message);
+    } catch (err) {
+      showToast(`${label}失败：${err?.message || String(err)}`, true);
+    } finally {
+      runningActions.delete(key);
+      button?.removeAttribute('aria-busy');
+    }
+  }
+
+  async function saveSettingsPatch(button, patch, success, optimistic = false) {
+    return runAction('settings', button, '保存设置', async () => {
+      const previous = S.settings;
+      settingsRevision++;
+      if (optimistic) {
+        S.settings = { ...S.settings, ...patch };
+        renderTopBar();
+        showToast(success);
+      }
+      try {
+        const res = await bridge.callTool('ac_app_settings', { patch });
+        if (!res.settings) throw new Error('服务端未返回设置');
+        S.settings = { ...S.settings, ...res.settings };
+        if (button.id === 'save-settings') $('modal-settings').classList.remove('open');
+        return optimistic ? '' : success;
+      } catch (err) {
+        S.settings = previous;
+        throw err;
+      } finally {
+        settingsRevision++;
+        applyTheme();
+        applyI18n();
+        renderTopBar();
+        if ('lang' in patch && S.view === 'monitor') redrawSnapshot(true);
+      }
+    });
+  }
+
+  function fillModelOptions() {
+    const sel = $('cfg-codex-model');
+    const selected = sel.value;
+    const models = S.models.slice();
+    if (selected && !models.some((m) => m.model === selected)) models.unshift({ model: selected });
+    sel.innerHTML = `<option value="">跟随本机配置（默认）</option>` +
+      models.map((m) => `<option value="${esc(m.model)}">${esc(m.displayName || m.model)}${m.isDefault ? ' (默认)' : ''}</option>`).join('');
+    sel.value = selected;
+  }
+
+  function openSettingsModal(button) {
+    if ($('modal-settings').classList.contains('open')) return;
+    closePopovers();
+    const sel = $('cfg-codex-model');
+    const model = S.settings.codexModel || '';
+    if (model && !Array.from(sel.options).some((option) => option.value === model)) sel.add(new Option(model, model));
+    sel.value = model;
+    fillModelOptions();
+    $('cfg-codex-effort').value = S.settings.codexEffort || 'inherit';
+    $('cfg-sandbox').value = S.settings.defaultSandbox || 'workspace-write';
+    $('cfg-approval').value = S.settings.approvalPolicy || 'never';
+    $('cfg-ephemeral').checked = Boolean(S.settings.ephemeralThreads);
+    $('modal-settings').classList.add('open');
+    runAction('models', button, '读取模型列表', async () => {
+      await fetchModels();
+      fillModelOptions();
+    });
+  }
+
+  function openDispatchModal() {
+    closePopovers();
+    if ($('modal-dispatch').classList.contains('open')) return;
+    $('qd-prompt').value = '';
+    $('modal-dispatch').classList.add('open');
+    $('qd-prompt').focus();
+  }
+
+  let popoverAnchor = null;
+
+  function closePopovers() {
+    $('pop-quota').classList.remove('open');
+    $('pop-more').classList.remove('open');
+    popoverAnchor = null;
+  }
+
+  function positionPopover() {
+    if (!popoverAnchor) return;
+    const [pop, anchor] = popoverAnchor;
+    const rect = anchor.getBoundingClientRect();
+    pop.style.right = 'auto';
+    pop.style.left = `${Math.max(8, Math.min(rect.right - pop.offsetWidth, window.innerWidth - pop.offsetWidth - 8))}px`;
+    pop.style.top = `${Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - pop.offsetHeight - 8))}px`;
+  }
+
+  function togglePopover(popId, anchor) {
+    const pop = $(popId);
+    const wasOpen = pop.classList.contains('open');
+    closePopovers();
+    if (wasOpen) return false;
+    pop.classList.add('open');
+    popoverAnchor = [pop, anchor];
+    positionPopover();
+    return true;
+  }
+
+  function setConfirmation(button, label) {
+    if (!button.dataset.originalLabel) button.dataset.originalLabel = button.textContent;
+    button.textContent = label || button.dataset.originalLabel;
+    button.classList.toggle('is-confirming', Boolean(label));
+  }
+
+  function confirmClick(button, key, label) {
+    const pending = confirmations.get(key);
+    if (pending) {
+      clearTimeout(pending.timer);
+      confirmations.delete(key);
+      setConfirmation(button, '');
+      return true;
+    }
+    confirmations.set(key, {
+      label,
+      timer: setTimeout(() => {
+        confirmations.delete(key);
+        for (const current of $('stage-inner').querySelectorAll('[data-confirm-key]')) {
+          if (current.dataset.confirmKey === key) setConfirmation(current, '');
+        }
+      }, 3500),
+    });
+    button.dataset.confirmKey = key;
+    setConfirmation(button, label);
+    return false;
+  }
+
+  function restoreStageControls(runId) {
+    for (const button of $('stage-inner').querySelectorAll('[data-wt-act], #btn-del-run')) {
+      const key = `${runId}:${button.dataset.wtAct || 'delete_run'}`;
+      const pending = confirmations.get(key);
+      if (pending) {
+        button.dataset.confirmKey = key;
+        setConfirmation(button, pending.label);
+      }
+    }
+    for (const input of $('stage-inner').querySelectorAll('[data-q-input]')) {
+      input.value = answerDrafts.get(`${runId}:${input.dataset.qInput}`) || '';
+    }
+    if ($('inline-cmt-input')) $('inline-cmt-input').value = commentDraft;
+  }
+
+  function selectRun(runId, keepDrawer = false, refresh = true) {
+    if (runId !== S.activeRunId) {
+      S.activeRun = null;
+      S.activeRunId = runId;
+      S.expandedCmds.clear();
+      S.editingLineKey = '';
+      commentDraft = '';
+      S.narrowOpen = keepDrawer;
+    }
+    S.view = 'monitor';
+    S.lastRenderSig = '';
+    renderTopBar();
+    if (refresh) refreshSnapshot();
+  }
+
+  function runCommand(button, label, args, success, onResult, confirmLabel, keySuffix = '') {
+    const runId = S.activeRun?.runId;
+    if (!runId || runId !== S.activeRunId) return;
+    const key = `${runId}:${keySuffix || args.windowAction || args.action}`;
+    if (runningActions.has(key) || (confirmLabel && !confirmClick(button, key, confirmLabel))) return;
+    return runAction(key, button, label, async () => {
+      const res = await bridge.callTool('ac_app_action', { ...args, runId });
+      onResult?.(res, runId);
+      refreshSnapshot();
+      return typeof success === 'function' ? success(res) : success;
+    });
+  }
+
+  function chooseView(button, view) {
+    closePopovers();
+    S.view = view;
+    renderTopBar();
+    if (view === 'monitor') return redrawSnapshot(true);
+    $('stage-inner').textContent = '加载中…';
+    if (view === 'analytics') runAction('analytics', button, '读取统计', renderAnalyticsView);
+    if (view === 'terminal') runAction('terminal', button, '读取终端状态', renderTerminalView);
+  }
+
+  function submitComposer(button) {
+    const input = $('composer-input');
+    const text = input.value.trim();
+    if (!text) return showToast('请先输入要发送的内容', true);
+    return runCommand(button, '发送回复', { action: 'steer', text },
+      (res) => res.mode === 'steered' ? '中途纠偏已注入 Codex' : '已发起续跑',
+      (res, runId) => {
+        if (input.value.trim() === text) input.value = '';
+        if (S.activeRunId === runId && res.runId && res.mode === 'continued') selectRun(res.runId, false, false);
+      });
+  }
+
+  function stageClick(e) {
+    const button = e.target.closest('button');
+    if (!button) return;
+    if (button.id === 'empty-new-btn') return openDispatchModal();
+    if (button.id === 'ch-calls' || button.id === 'ch-tokens') {
+      S.chartMetric = button.id === 'ch-tokens' ? 'tokens' : 'calls';
+      return runAction('analytics', button, '读取统计', renderAnalyticsView);
+    }
+    if (button.id === 'btn-spawn-codex-pty') return runAction('terminal', button, '启动终端', async () => {
+      await bridge.callTool('ac_pane_spawn', { agent: 'codex', role: 'writer', sandbox: 'workspace-write', cwd: S.cwd });
+      await renderTerminalView();
+      return '已启动 Codex PTY 终端';
+    });
+    if (button.dataset.ptyTakeover) return runAction('terminal', button, '切换终端接管', async () => {
+      const enabled = button.dataset.cur !== '1';
+      await bridge.callTool('ac_pty_control', { action: 'takeover', paneId: button.dataset.ptyTakeover, enabled });
+      await renderTerminalView();
+      return enabled ? '已接管终端' : '已解除终端接管';
+    });
+    const run = S.activeRun;
+    if (!run || run.runId !== S.activeRunId) return;
+    const data = button.dataset;
+    if (data.runId) return selectRun(data.runId, true);
+    if (button.id === 'narrow-strip') S.narrowOpen = !S.narrowOpen;
+    else if (button.id === 'btn-collapse-card') S.collapsedCard = !S.collapsedCard;
+    else if (data.ctab) S.cardTab = data.ctab;
+    else if (data.toggleCmd) {
+      if (!S.expandedCmds.delete(data.toggleCmd)) S.expandedCmds.add(data.toggleCmd);
+    } else if (data.cmtFile || button.id === 'inline-cmt-cancel') {
+      S.editingLineKey = data.cmtFile ? `${data.cmtFile}:${data.cmtLine}` : '';
+      commentDraft = '';
+      redrawSnapshot(true);
+      $('inline-cmt-input')?.focus();
+      return;
+    } else if (data.qPick) {
+      const input = Array.from($('stage-inner').querySelectorAll('[data-q-input]'))
+        .find((item) => item.dataset.qInput === `${data.qPick}:${data.qId}`);
+      if (input) {
+        input.value = data.qVal;
+        answerDrafts.set(`${run.runId}:${input.dataset.qInput}`, input.value);
+      }
+      return;
+    } else {
+      return stageAction(button, run);
+    }
+    redrawSnapshot(true);
+  }
+
+  function stageAction(button, run) {
+    const data = button.dataset;
+    if (data.approve || data.submitQuestion) {
+      const interactionId = data.approve || data.submitQuestion;
+      const answers = Object.fromEntries(Array.from($('stage-inner').querySelectorAll('[data-q-input]'))
+        .filter((input) => input.dataset.qInput.startsWith(interactionId + ':'))
+        .map((input) => [input.dataset.qInput.slice(interactionId.length + 1), [input.value]]));
+      return runCommand(button, '提交回复', {
+        action: 'answer', interactionId, ...(data.approve ? { decision: data.decision } : { answers }),
+      }, data.approve ? '审批指令已送达 Codex' : '回复已送达 Codex', () => {
+        const prefix = `${run.runId}:${interactionId}:`;
+        for (const key of answerDrafts.keys()) if (key.startsWith(prefix)) answerDrafts.delete(key);
+      }, '', `answer:${interactionId}`);
+    }
+
+    const windowAction = data.winAct || data.wtAct;
+    if (windowAction) {
+      const messages = {
+        compact: ['压缩上下文', '已请求 Codex 压缩上下文'],
+        fork: ['分叉线程', '已创建分叉线程'],
+        apply_worktree: ['合并工作副本', '已合并工作副本', '确认合并？'],
+        prune_worktree: ['清理工作副本', '已清理工作副本', '确认删除？'],
+      };
+      const [label, success, confirmation] = messages[windowAction];
+      return runCommand(button, label, { action: 'window_action', windowAction }, success, (res, runId) => {
+        if (S.activeRunId === runId && res.runId) selectRun(res.runId, false, false);
+      }, confirmation);
+    }
+
+    if (data.openFile) return runAction('open-link', button, '打开文件', async () => {
+      const base = run.worktreePath || run.cwd;
+      const full = data.openFile.startsWith('/') ? data.openFile : `${base?.replace(/\/$/, '') || ''}/${data.openFile}`;
+      if (await bridge.openFileInSidePane(full, Number(data.openLine) || 0)) return '已在侧栏打开文件';
+      const path = full + (data.openLine ? ':' + data.openLine : '');
+      try {
+        await navigator.clipboard.writeText(path);
+        return `已复制路径：${path}`;
+      } catch {
+        throw new Error(`侧栏和剪贴板不可用。文件位置：${path}`);
+      }
+    });
+    if (data.openUrl) return runAction('open-link', button, '打开链接', async () => {
+      bridge.checkResult(await bridge.request('ui/open-link', { url: data.openUrl }, 4500));
+      return '已打开链接';
+    });
+    if (data.delCmt) return runCommand(button, '删除批注', { action: 'delete_comment', commentId: data.delCmt }, '已删除批注', null, '', `delete_comment:${data.delCmt}`);
+
+    switch (button.id) {
+      case 'inline-cmt-save': {
+        const text = $('inline-cmt-input')?.value.trim();
+        if (!text) return showToast('请先输入批注内容', true);
+        return runCommand(button, '保存批注', {
+          action: 'add_comment', filePath: data.f, line: Number(data.l), text,
+        }, '已添加行内批注', (_, runId) => {
+          if (S.activeRunId !== runId) return;
+          S.editingLineKey = '';
+          commentDraft = '';
+          redrawSnapshot(true);
+        });
+      }
+      case 'btn-rework-comments':
+        return runCommand(button, '发送返工意见', { action: 'rework_comments' }, '已发送返工意见', (res, runId) => {
+          if (S.activeRunId !== runId) return;
+          S.cardTab = 'steps';
+          if (res.mode === 'continued' && res.runId) selectRun(res.runId, false, false);
+        });
+      case 'btn-refresh-diff':
+        return runCommand(button, '刷新 Diff', { action: 'refresh_diff' }, '已刷新工作区 Diff');
+      case 'btn-quote-summary':
+      case 'btn-quote-comments':
+        return runAction(`${run.runId}:quote`, button, '引用回主对话', async () => {
+          const lines = (run.reviewComments || []).filter((c) => !c.resolved)
+            .map((c) => `- \`${c.path}:${c.line}\` — ${c.text}`).join('\n');
+          const text = button.id === 'btn-quote-comments'
+            ? `来自 AC Monitor 的代码评审意见（${run.title}）：\n${lines}`
+            : `AC Monitor 任务结果（${run.executor} / ${run.runId}）：\n\n${run.finalOutput || run.streamText || run.title}`;
+          return bridge.sendContextToChat(run.runId, text);
+        });
+      case 'btn-del-run':
+        return runCommand(button, '删除记录', { action: 'delete_run' }, '已删除记录', (_, runId) => {
+          if (S.activeRunId === runId) selectRun('', false, false);
+        }, '确认删除？');
+    }
+  }
+
+  function toggleTheme(button) {
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    return saveSettingsPatch(button, { theme }, '已切换主题');
+  }
+
+  function refreshQuota(button, force) {
+    return runAction(force ? 'quota-manual' : 'quota', button, '读取 Codex 额度', async () => {
+      if (force && quotaInFlight) await quotaInFlight.catch(() => {});
+      await fetchQuota(force);
+      positionPopover();
+      return force ? '已刷新额度状态' : '';
+    });
+  }
+
+  $('stage-inner').addEventListener('click', stageClick);
+  $('stage-inner').addEventListener('input', (e) => {
+    if (e.target.id === 'inline-cmt-input') commentDraft = e.target.value;
+    if (e.target.dataset.qInput) answerDrafts.set(`${S.activeRunId}:${e.target.dataset.qInput}`, e.target.value);
+  });
+  $('sidebar-list').addEventListener('click', (e) => {
+    const run = e.target.closest('[data-run-id]');
+    if (run) selectRun(run.dataset.runId);
+  });
+  $('app-shell').addEventListener('click', (e) => {
+    if (e.target.closest('#stage-inner, #sidebar-list')) return;
+    const button = e.target.closest('button');
+    if (!button) return;
+    if (button.dataset.exec) {
+      const label = { codex: 'Codex', claude: 'Claude', auto: '三方' }[button.dataset.exec];
+      return saveSettingsPatch(button, { preferredExecutor: button.dataset.exec }, `已切换到 ${label}`, true);
+    }
+    if (button.dataset.view) return chooseView(button, button.dataset.view);
+
+    switch (button.id) {
+      case 'btn-fast': {
+        const next = S.settings.codexSpeed === 'fast' ? 'standard' : 'fast';
+        return saveSettingsPatch(button, { codexSpeed: next }, next === 'fast' ? 'Codex Fast 已开启' : 'Codex 已切回标准速度', true);
+      }
+      case 'btn-fast-inherit': return saveSettingsPatch(button, { codexSpeed: 'inherit' }, 'Codex 速度已恢复随配置', true);
+      case 'btn-quota':
+        if (togglePopover('pop-quota', button)) refreshQuota(button, false);
+        return;
+      case 'btn-more': return togglePopover('pop-more', button);
+      case 'btn-theme': return toggleTheme(button);
+      case 'btn-refresh':
+        return runAction('refresh', button, '刷新 Monitor', async () => {
+          await Promise.all([pollSnapshot(true), fetchQuota(true)]);
+          return '已刷新 Monitor';
+        });
+      case 'btn-scroll-bottom': {
+        const scroll = $('stage-scroll');
+        if (scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 2) return showToast('已在最底部');
+        return scroll.scrollTo({ top: scroll.scrollHeight, behavior: 'smooth' });
+      }
+      case 'btn-model-cfg': return openSettingsModal(button);
+      case 'btn-new-dispatch': return openDispatchModal();
+      case 'btn-composer-send': return submitComposer(button);
+      case 'btn-composer-stop': return runCommand(button, '停止任务', { action: 'cancel' }, '已发送中止指令');
+    }
+  });
+
+  $('pop-quota').addEventListener('click', (e) => {
+    const button = e.target.closest('#btn-quota-refresh');
+    if (button) refreshQuota(button, true);
+  });
+  $('pop-more').addEventListener('click', (e) => {
+    const button = e.target.closest('button');
+    if (!button) return;
+    closePopovers();
+    switch (button.id) {
+      case 'm-fast-inherit': return saveSettingsPatch(button, { codexSpeed: 'inherit' }, 'Codex 速度已恢复随配置', true);
+      case 'm-open-models': return openSettingsModal(button);
+      case 'm-new-dispatch': return openDispatchModal();
+      case 'm-view-monitor': return chooseView(button, 'monitor');
+      case 'm-view-analytics': return chooseView(button, 'analytics');
+      case 'm-view-terminal': return chooseView(button, 'terminal');
+      case 'm-toggle-autofollow': return saveSettingsPatch(button, { autoFollow: !S.settings.autoFollow }, '已更新自动跟随');
+      case 'm-toggle-theme': return toggleTheme(button);
+      case 'm-toggle-lang': return saveSettingsPatch(button, { lang: S.settings.lang === 'en' ? 'zh' : 'en' }, '已切换语言');
+    }
+  });
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('.popover, #btn-quota, #btn-more')) closePopovers();
+  });
+  window.addEventListener('resize', positionPopover);
+  document.addEventListener('pointerdown', (e) => {
+    pointerInControls = Boolean(e.target.closest('#stage-inner, #sidebar-list, #pop-quota'));
+  });
+  for (const type of ['pointerup', 'pointercancel']) {
+    document.addEventListener(type, () => setTimeout(() => { pointerInControls = false; }, 0));
+  }
+  $('search-input').addEventListener('input', (e) => {
+    S.search = e.target.value || '';
+    renderSidebar();
+  });
+
+  $('modal-settings').addEventListener('click', (e) => {
+    const button = e.target.closest('button');
+    if (button?.matches('#close-settings, #cancel-settings')) $('modal-settings').classList.remove('open');
+    if (button?.id === 'save-settings') saveSettingsPatch(button, {
+      codexModel: $('cfg-codex-model').value,
+      codexEffort: $('cfg-codex-effort').value,
+      defaultSandbox: $('cfg-sandbox').value,
+      approvalPolicy: $('cfg-approval').value,
+      ephemeralThreads: $('cfg-ephemeral').checked,
+    }, '配置已保存');
+  });
+
+  $('modal-dispatch').addEventListener('click', (e) => {
+    const button = e.target.closest('button');
+    if (button?.matches('#close-dispatch, #cancel-dispatch')) $('modal-dispatch').classList.remove('open');
+    if (button?.id !== 'submit-dispatch') return;
+    runAction('dispatch', button, '派单', async () => {
+      const text = $('qd-prompt').value.trim();
+      if (!text) throw new Error('请先输入派单提示词');
+      const res = await bridge.callTool('ac_app_action', {
+        action: 'dispatch_quick', cwd: S.cwd, text,
+        worktree: $('qd-worktree').checked,
+        sandbox: $('qd-readonly').checked ? 'read-only' : S.settings.defaultSandbox,
+      });
+      $('modal-dispatch').classList.remove('open');
+      selectRun(res.runId);
+      return '派单已启动';
+    });
+  });
+
+  $('composer-input').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      submitComposer($('btn-composer-send'));
+    }
+  });
+
+  // Pause CSS animations when iframe is hidden (0% idle CPU!)
+  document.addEventListener('visibilitychange', () => {
+    $('app-shell').classList.toggle('paused-anim', document.hidden);
+  });
+
+  /* ==================== BOOTSTRAP ==================== */
+  bridge.onHostContext = (ctx) => {
+    if (ctx?.theme) {
+      S.hostTheme = ctx.theme;
+      applyTheme();
+    }
+  };
+  bridge.onToolInput = ({ arguments: args } = {}) => {
+    if (args?.cwd) S.cwd = String(args.cwd);
+    if (args?.runId) selectRun(String(args.runId), false, false);
+    if (bridge.connected) refreshSnapshot();
+  };
+  bridge.onToolResult = (res) => {
+    const sc = res?.structuredContent;
+    if (sc?.cwd) S.cwd = String(sc.cwd);
+    if (sc?.runId) selectRun(String(sc.runId), false, false);
+    if (bridge.connected && (sc?.runId || (sc?.cwd && sc?.seq === undefined))) refreshSnapshot();
+  };
+
+  let pollFailure = '';
+  async function schedulePoll() {
+    if (!document.hidden && S.view === 'monitor') {
+      try {
+        await pollSnapshot();
+        pollFailure = '';
+      } catch (err) {
+        if (err.message !== pollFailure) showToast(`同步失败：${err.message}`, true);
+        pollFailure = err.message;
+      }
+    }
+    S.pollTimer = setTimeout(schedulePoll, 900);
+  }
+
+  async function init() {
+    try {
+      await bridge.connect();
+    } catch (err) {
+      $('sync-dot').className = 'sync-dot offline';
+      showToast(`连接 Antigravity 失败：${err.message}`, true);
+      return;
+    }
+    applyTheme();
+    applyI18n();
+    await refreshSnapshot();
+    S.pollTimer = setTimeout(schedulePoll, 900);
+    refreshQuota(null, false);
+
+    S.tickTimer = setInterval(() => {
+      if (document.hidden || S.view !== 'monitor' || !S.activeRun) return;
+      if (['connecting', 'running', 'waiting_user'].includes(S.activeRun.status)) {
+        const el = $('live-elapsed');
+        if (el) el.textContent = fmtDuration(Date.now() - Date.parse(S.activeRun.startedAt));
+      }
+    }, 1000);
+
+    setInterval(() => {
+      if (!document.hidden) refreshQuota(null, false);
+    }, 65000);
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>

@@ -55,6 +55,9 @@ async function buildAll() {
     ['src/daemon/lib/skills.mjs', 'plugins/ac/runtime/lib/skills.mjs'],
     ['src/daemon/lib/orchestrator.mjs', 'plugins/ac/runtime/lib/orchestrator.mjs'],
     ['src/daemon/lib/daemon-client.mjs', 'plugins/ac/runtime/lib/daemon-client.mjs'],
+    ['src/daemon/lib/codex-app-server.mjs', 'plugins/ac/runtime/lib/codex-app-server.mjs'],
+    ['src/daemon/lib/monitor-store.mjs', 'plugins/ac/runtime/lib/monitor-store.mjs'],
+    ['src/daemon/lib/dispatch-controller.mjs', 'plugins/ac/runtime/lib/dispatch-controller.mjs'],
   ];
 
   fs.mkdirSync(path.join(PLUGIN_ROOT, 'runtime', 'lib'), { recursive: true });

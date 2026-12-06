@@ -1,9 +1,9 @@
 {
   "name": "ac-antigravity-codex-claude",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "AC — Antigravity + Codex TUI + Claude Code TUI unified BSP workbench and high-autonomy dynamic multi-agent orchestration plugin.",
+  "description": "AC v0.3.0 — Antigravity × Codex App-Server Visual Monitor, Claude Code + Codex BSP terminal workbench, APFS CoW worktrees, and high-autonomy 3-way orchestration plugin.",
   "license": "MIT",
   "engines": {
     "node": ">=20.0.0"
