@@ -622,7 +622,7 @@ export class CodexAppServerClient extends EventEmitter {
     const data = {
       ...quota,
       codexConfig,
-      customProvider: (!quota.available || !quota.primary) && modelProvider && modelProvider.toLowerCase() !== 'openai' ? modelProvider : '',
+      customProvider: modelProvider && modelProvider.toLowerCase() !== 'openai' ? modelProvider : '',
       fetchedAt: new Date().toISOString(),
     };
     this._quotaCache = { data, fetchedAt: Date.now() };

@@ -1,6 +1,6 @@
 # AC v0.3.0 — Antigravity × Codex App-Server Monitor + Claude Code Plugin
 
-AC bundles an official **`codex app-server --stdio`** bidirectional control plane, a warm-paper/dark-scroll **Visual Monitor MCP App** (`AC Monitor` with sticky multi-color spark progress bars, live commands, inline Diff review comments, official 5h/7d Codex quota ring, and mid-turn Steer), a persistent Python-PTY **BSP Terminal Workbench** (`AC Terminal`), dynamic 3-way orchestration (`ac-hub`), APFS CoW-warmed Git worktrees, skills, subagents, rules, and guarded lifecycle hooks into one self-contained Antigravity plugin.
+AC bundles an official **`codex app-server --stdio`** bidirectional control plane, a warm-paper/dark-scroll **Visual Monitor MCP App** (`AC Monitor` with global unified timeline + instant dual-mode dispatch composer, engine-aware Codex / Claude / 3-Way quota & usage popover, sticky multi-color spark progress bars, collapsible project groups & two-click delete, live commands, inline Diff review comments, and mid-turn Steer), a persistent Python-PTY **BSP Terminal Workbench** (`AC Terminal`), dynamic 3-way orchestration (`ac-hub`), APFS CoW-warmed Git worktrees, skills, subagents, rules, and guarded lifecycle hooks into one self-contained Antigravity plugin.
 
 ## Quick Start
 1. Run `ac_setup` to confirm `claude`, `codex`, `python3`, and OAuth subscription protection.

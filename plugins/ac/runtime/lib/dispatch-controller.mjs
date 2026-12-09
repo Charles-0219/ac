@@ -6,8 +6,12 @@
  *  - Automatic concurrent Git Worktree isolation with APFS CoW / Reflink warmup
  */
 
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { CodexAppServerClient, normalizeSandboxMode } from './codex-app-server.mjs';
+import { buildEnrichedPath, findBinary } from './env-auth.mjs';
 import {
   applyWorktreeToMain,
   captureWorkspaceDiff,
@@ -25,6 +29,62 @@ import { loadWorkspaceConfig, saveWorkspaceConfig } from './state.mjs';
 
 const DEFAULT_SYNC_WAIT_SEC = 120;
 const MAX_SYNC_WAIT_SEC = 150;
+
+function extractSafeHost(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return '';
+  try {
+    const u = new URL(rawUrl.trim());
+    return String(u.hostname || '').toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+function readClaudeLocalSettings(claudeSettingsPath) {
+  const settingsPath = claudeSettingsPath || path.join(os.homedir(), '.claude', 'settings.json');
+  try {
+    if (!fs.existsSync(settingsPath)) return { providerHost: '', model: '' };
+    const parsed = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+    const env = parsed?.env && typeof parsed.env === 'object' ? parsed.env : {};
+    const baseUrl = env.ANTHROPIC_BASE_URL || env.ANTHROPIC_API_URL || '';
+    const host = extractSafeHost(baseUrl);
+    const providerHost = host && host !== 'api.anthropic.com' ? host : '';
+    const model = String(parsed?.model || env.ANTHROPIC_MODEL || '').trim();
+    return { providerHost, model };
+  } catch {
+    return { providerHost: '', model: '' };
+  }
+}
+
+function probeClaudeAuthStatus({ claudeBin, timeoutMs = 1800 } = {}) {
+  return new Promise((resolve) => {
+    if (!claudeBin) return resolve(null);
+    execFile(
+      claudeBin,
+      ['auth', 'status', '--json'],
+      {
+        encoding: 'utf8',
+        timeout: timeoutMs,
+        killSignal: 'SIGKILL',
+        env: { ...process.env, PATH: buildEnrichedPath() },
+      },
+      (err, stdout) => {
+        if (err || !stdout) return resolve(null);
+        try {
+          const obj = JSON.parse(String(stdout).trim());
+          resolve({
+            loggedIn: Boolean(obj.loggedIn),
+            authMethod: String(obj.authMethod || ''),
+            apiProvider: String(obj.apiProvider || ''),
+            subscriptionType: String(obj.subscriptionType || obj.plan || ''),
+          });
+        } catch {
+          resolve(null);
+        }
+      },
+    );
+  });
+}
 
 function resolveEffortForTask(preferredEffort, explicitEffort, prompt) {
   if (explicitEffort && explicitEffort !== 'inherit' && explicitEffort !== 'auto') {
@@ -56,6 +116,7 @@ export class DispatchController {
     this.store = store || new MonitorStore(dataDir);
     this.codex = codexClient || new CodexAppServerClient({ oauthProtected: true });
     this.activeHandles = new Map(); // runId -> { kind, steer?, cancel?, threadId?, cwd, repoRoot, sandbox }
+    this._claudeQuotaCache = { data: null, fetchedAt: 0 };
   }
 
   _hasActiveWriteInRepo(repoRoot) {
@@ -78,12 +139,60 @@ export class DispatchController {
     };
   }
 
+  async readClaudeQuotaSummary({ cwd = '', force = false, claudeSettingsPath = '' } = {}) {
+    const now = Date.now();
+    const usage = this.store.getExecutorUsageSummary('claude', { days: 7 });
+    const settings = this.store.getSettings();
+    let base = this._claudeQuotaCache.data;
+
+    if (force || !base || now - this._claudeQuotaCache.fetchedAt >= 60_000) {
+      const local = readClaudeLocalSettings(claudeSettingsPath);
+      const envHost = extractSafeHost(process.env.ANTHROPIC_BASE_URL || '');
+      const providerHost = local.providerHost || (envHost && envHost !== 'api.anthropic.com' ? envHost : '');
+      const claudeBin = findBinary('claude', 'AC_CLAUDE_BIN');
+      const auth = providerHost ? null : await probeClaudeAuthStatus({ claudeBin });
+      let mode = 'cli';
+      if (providerHost) mode = 'custom-proxy';
+      else if (auth?.loggedIn && /claude\.ai|oauth/i.test(auth.authMethod)) mode = 'oauth';
+      else if (auth?.loggedIn || process.env.ANTHROPIC_API_KEY) mode = 'api-key';
+
+      base = {
+        installed: Boolean(claudeBin),
+        mode,
+        providerHost,
+        loggedIn: Boolean(auth?.loggedIn),
+        authMethod: auth?.authMethod || '',
+        subscriptionType: auth?.subscriptionType || '',
+        configModel: local.model || '',
+        fetchedAt: new Date().toISOString(),
+      };
+      this._claudeQuotaCache = { data: base, fetchedAt: now };
+    }
+
+    const model = settings.claudeModel || base.configModel || usage.latestModel || '';
+    return {
+      available: false,
+      ...base,
+      model,
+      today: usage.today,
+      week: usage.week,
+    };
+  }
+
   async getQuota({ cwd = '', force = false } = {}) {
     if (cwd) {
       const wsCfg = loadWorkspaceConfig(cwd, this.dataDir);
       this.codex.setOauthProtected(wsCfg.oauthProtected);
     }
-    return this.codex.readRateLimits({ force });
+    const [codexQuota, claudeSummary] = await Promise.all([
+      this.codex.readRateLimits({ force }),
+      this.readClaudeQuotaSummary({ cwd, force }),
+    ]);
+    return {
+      ...codexQuota,
+      codex: codexQuota,
+      claude: claudeSummary,
+    };
   }
 
   async getModels({ cwd = '', force = false } = {}) {
@@ -132,6 +241,9 @@ export class DispatchController {
     let targetExecutor = String(executor || settings.preferredExecutor || 'codex').toLowerCase();
     if (targetExecutor === 'auto' || targetExecutor === '3way') targetExecutor = 'orchestrate';
     if (!['codex', 'claude', 'orchestrate'].includes(targetExecutor)) targetExecutor = 'codex';
+    if (targetExecutor === 'orchestrate' && sandbox === 'read-only') {
+      return { ok: false, error: '三方编排的实现阶段需要工作区写权限，请选择可写沙箱。' };
+    }
 
     // 1. Idempotency & duplicate-prompt check
     const dup = this.store.findDuplicateRun({
@@ -225,8 +337,8 @@ export class DispatchController {
       title: title || prompt,
       prompt,
       model: effectiveModel,
-      effort: effectiveEffort,
-      speed: effectiveSpeed,
+      effort: targetExecutor === 'codex' ? effectiveEffort : (effort || ''),
+      speed: targetExecutor === 'codex' ? effectiveSpeed : 'inherit',
       sandbox: effectiveSandbox,
       worktreePath: worktreeInfo?.worktreePath || '',
       branch: worktreeInfo?.branch || '',
@@ -513,6 +625,9 @@ export class DispatchController {
           error: out.ok ? null : out.stderr || 'Claude execution failed',
           diffText,
           sessionId: out.sessionId || '',
+          model: out.model || '',
+          tokenUsage: out.tokenUsage || null,
+          costUsd: out.costUsd,
         });
       })
       .catch((err) => {

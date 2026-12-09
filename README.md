@@ -6,10 +6,15 @@
 
 ## 核心特性
 
-- **AC Monitor 可视化监控面板 (`ac_open_panel` — v0.3.0 新增)**
-  - **官方 `codex app-server --stdio` 双向控制面**：通过标准 JSON-RPC 流式追踪任务阶段、命令执行、文件 Diff、Token 缓存命中率与官方 5h / 7d 额度环（`account/rateLimits/read`）；支持自动继承 `~/.codex/config.toml` 的 `model` / `model_reasoning_effort` / `model_provider`（第三方兼容 Provider 下自动优雅降级额度显示）。
-  - **全功能可视化交互**：Warm Paper / Dark Scroll 双主题吸顶彩虹进度条、实时命令折叠与耗时显示、安全无 XSS 的 Markdown + 表格 + 数学公式渲染、红绿语法高亮代码 Diff 与行内评审批注一键打回返工、运行中 `ac_steer` 中途纠偏（`turn/steer`）、待审批/提问交互卡片（`ac_reply`）、会话健康度检查（压缩上下文 / 分叉线程 / 引用回主对话或落盘交接）与 7 日遥测统计。
-  - **双入口无缝切换**：右侧辅助栏与左侧全页均提供 **AC Monitor**（`ac_open_panel`）与原生 **AC Terminal**（`ac_open_terminal`）两个独立 SEP-1865 MCP App 入口。
+- **AC Monitor 可视化监控面板 (`ac_open_panel` — v0.3.0)**
+  - **官方 `codex app-server --stdio` 双向控制面 + Claude Code 无头协同**：通过标准 JSON-RPC 流式追踪任务阶段、命令执行、文件 Diff 与 Token 缓存命中率；自动继承 `~/.codex/config.toml` 的 `model` / `model_reasoning_effort` / `model_provider`；Claude 只读审查自动采用 `--permission-mode dontAsk --allowedTools Read,Glob,Grep`，完美兼容官方订阅与第三方中转代理，并采集真实模型、Token 消耗与估算费用。
+  - **多引擎对应额度与实时用量视图**：顶栏额度胶囊与弹窗随 `[Codex | Claude | 三方]` **即时联动**——`Codex` 展示官方 5h / 7d 滑动窗口额度（或第三方自定义源提示 + 官方参考）；`Claude` 切换为接入来源（官方订阅 / 自定义兼容源 / API Key）、当前模型及今日 / 近 7 天派单次数、Token 与费用统计；`三方` 提供 Codex + Claude 双端总览。
+  - **方案 A+ 交互体验（全局统一时间线 + 即时派单感）**：
+    - 切换顶栏 `Codex / Claude / 三方` 时，全界面品牌标题、图标徽章、主题色、主按钮与快捷派单弹窗同步切换，且设置落盘采用**最新值合并串行队列**（极速连点绝不丢点击）；
+    - 左侧保留跨引擎全局统一时间线，内置 `全部 / Codex / Claude / 三方` 引擎筛选条、可折叠/展开的项目分组头（搜索时自动展开且清空后恢复原状态）、以及带 3.5 秒二次确认的悬浮删除按钮；
+    - 主舞台顶部按需呈现当前引擎上下文横幅，右侧派单气泡支持安全 Markdown 渲染与超过 4 行默认折叠；
+    - 底部常驻**双模式智能派单框**（`+ 新派给 Codex/Claude/三方` ↔ `↩ 续跑/纠偏当前单`），附带内联 `Worktree`、`只读` 与三方编排策略选择，输入回车即可直接开单，同时保护运行中任务的 Steer 与 `■ 停止`。
+  - **全功能可视化监控与双入口切换**：Warm Paper / Dark Scroll 双主题吸顶彩虹进度条、红绿语法高亮 Diff 与行内评审批注一键打回返工、运行中 `ac_steer` 中途纠偏（`turn/steer`）、待审批/提问卡片（`ac_reply`）、会话健康度检查（压缩上下文 / 分叉线程 / 引用回主对话或落盘交接）与 7 日遥测统计；右侧辅助栏与左侧全页同时提供 **AC Monitor**（`ac_open_panel`）与原生 **AC Terminal**（`ac_open_terminal`）。
 
 - **双入口统一活体工作台 (`Global` + `Aux Pane` MCP App)**
   - **左侧边栏全页 (`global`)**：占满主画布的宽屏 BSP 多窗格工作台（默认可并排运行 `Claude Code TUI | Codex TUI | Shell`）。
@@ -65,7 +70,7 @@ npm run install-local
 npm install
 npm run build
 
-# 2. 运行全套自动化单元测试与集成测试
+# 2. 运行全套自动化单元测试与集成测试（含 v0.3.0 AC Monitor 14 项专项回归测试）
 npm test
 
 # 3. 使用 Antigravity 官方插件严格校验器检查（0 Errors, 0 Warnings）
@@ -74,6 +79,8 @@ npm run validate
 # 4. 一键安装到本机 Antigravity (~/.gemini/config/plugins/ac)
 npm run install-local
 ```
+
+> **离线 UI 预览**：无需启动后端，直接用浏览器打开 `plugins/ac/runtime/ui/monitor-app.html?demo=1`（深色模式加 `&theme=dark`）即可体验完整的 AC Monitor 交互、引擎切换联动、双端额度弹窗与 Diff 批注。
 
 卸载清理：
 

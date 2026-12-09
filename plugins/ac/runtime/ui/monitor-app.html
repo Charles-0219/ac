@@ -141,6 +141,13 @@
   .brand-badge + .brand-badge { margin-left: -6px; }
   .brand-badge-agy { background: var(--bg-surface); }
   .brand-badge-codex { color: var(--ink-primary); }
+  .brand-badge[data-engine="claude"], .brand-badge[data-engine="orchestrate"] {
+    color: var(--exec-accent); background: var(--exec-soft); border-color: var(--exec-border);
+  }
+  [data-engine] { --exec-accent: var(--codex-accent); --exec-soft: var(--codex-soft); --exec-border: var(--border-codex); }
+  [data-engine="all"] { --exec-accent: var(--ink-primary); --exec-soft: var(--bg-surface); --exec-border: var(--border-strong); }
+  [data-engine="claude"] { --exec-accent: var(--claude-accent); --exec-soft: var(--claude-soft); --exec-border: var(--border-claude); }
+  [data-engine="orchestrate"] { --exec-accent: var(--orch-accent); --exec-soft: var(--orch-soft); --exec-border: var(--border-orch); }
   .agy-mini-badge {
     width: 22px; height: 22px; border-radius: 50%;
     background: var(--bg-surface); border: 1px solid var(--border-soft);
@@ -255,6 +262,11 @@
   .nav-tab.active { background: var(--bg-surface); color: var(--ink-primary); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06); }
 
   .sidebar-search { padding: 8px 10px; }
+  .exec-filter-bar { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 8px 8px; }
+  .exec-filter-bar .pill-btn { padding: 2px 5px; font-size: 10.5px; }
+  .exec-filter-bar .count-pill { margin: 0; padding: 0 4px; }
+  .sidebar-empty { padding: 18px 8px; text-align: center; color: var(--ink-secondary); font-size: 12px; }
+  .sidebar-empty .pill-btn { margin-top: 8px; }
   .search-input {
     width: 100%; border: 1px solid var(--border-soft); background: var(--bg-surface);
     color: var(--ink-primary); border-radius: 9px; padding: 6px 10px;
@@ -264,10 +276,18 @@
 
   .sidebar-list { flex: 1 1 auto; overflow-y: auto; padding: 4px 8px 12px; }
   .group-header {
-    display: flex; align-items: center; justify-content: space-between;
-    padding: 6px 6px 4px; font-size: 11.5px; font-weight: 600; color: var(--ink-secondary);
-    cursor: pointer; user-select: none;
+    width: 100%; border: 0; background: transparent; font-family: inherit;
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    padding: 6px 6px 5px; border-radius: 7px; text-align: left;
+    font-size: 11.5px; font-weight: 600; color: var(--ink-secondary);
+    cursor: pointer; user-select: none; transition: background 0.14s ease, color 0.14s ease;
   }
+  .group-header:hover { background: var(--bg-hover); color: var(--ink-primary); }
+  .group-header-title {
+    display: inline-flex; align-items: center; gap: 4px; min-width: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .group-chevron { display: inline-block; width: 10px; text-align: center; flex-shrink: 0; }
   .group-count {
     font-size: 10.5px; color: var(--ink-muted); display: inline-flex; align-items: center; gap: 5px;
   }
@@ -282,6 +302,20 @@
     font-size: 12px; font-weight: 600; color: var(--ink-primary);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1;
   }
+  .run-item-right { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+  .run-item-del {
+    border: 0; background: transparent; color: var(--ink-muted);
+    font-family: inherit; font-size: 11px; line-height: 1; cursor: pointer;
+    min-width: 18px; height: 18px; padding: 0 4px; border-radius: 6px;
+    display: inline-flex; align-items: center; justify-content: center;
+    opacity: 0; transition: opacity 0.14s ease, background 0.14s ease, color 0.14s ease;
+  }
+  .run-item:hover .run-item-del,
+  .run-item:focus-within .run-item-del,
+  .run-item.selected .run-item-del,
+  .run-item-del.is-confirming { opacity: 1; }
+  .run-item-del:hover { background: var(--err-bg); color: var(--err-ink); }
+  .run-item-del.is-confirming { font-size: 10.5px; font-weight: 600; padding: 2px 6px; }
   .run-item-meta {
     display: flex; align-items: center; gap: 5px; margin-top: 3px;
     font-size: 10.5px; color: var(--ink-muted); font-family: var(--font-mono);
@@ -327,6 +361,20 @@
   .stage-wrap { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
   .stage-scroll { flex: 1 1 auto; min-height: 0; min-width: 0; overflow-y: auto; padding: 14px 18px 24px; scroll-behavior: smooth; }
   .stage-inner { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+  .exec-context, .exec-welcome {
+    min-width: 0; border: 1px solid var(--exec-border); border-radius: 13px;
+    background: var(--exec-soft); padding: 10px 12px; overflow-wrap: anywhere;
+  }
+  .exec-context { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+  .exec-context-copy { flex: 1 1 240px; min-width: 0; }
+  .exec-context-heading { display: flex; align-items: center; gap: 6px; color: var(--exec-accent); font-weight: 700; }
+  .exec-context-note { color: var(--ink-secondary); font-size: 11.5px; }
+  .exec-context-actions { display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; }
+  .exec-context-actions .pill-btn { white-space: normal; text-align: left; }
+  .exec-welcome { text-align: center; padding: 22px 14px; }
+  .exec-welcome .exec-avatar { width: 36px; height: 36px; color: var(--exec-accent); }
+  .exec-welcome h2 { margin: 7px 0 3px; font-size: 16px; }
+  .exec-welcome p { margin: 4px 0; color: var(--ink-secondary); }
 
   /* Narrow Collapsible Dispatch Strip (matches Screenshot 2!) */
   .narrow-dispatch-bar {
@@ -352,8 +400,22 @@
   .agy-bubble {
     max-width: 82%; background: var(--bg-inset); border: 1px solid var(--border-soft);
     border-radius: 14px 14px 4px 14px; padding: 10px 14px;
-    font-size: 13px; color: var(--ink-primary); white-space: pre-wrap; word-break: break-word;
+    min-width: 0; font-size: 13px; line-height: 1.5; color: var(--ink-primary); overflow-wrap: anywhere;
   }
+  .agy-bubble > * { margin: 0 0 4px; }
+  .agy-bubble > :last-child { margin-bottom: 0; }
+  .agy-bubble p { white-space: pre-line; }
+  .agy-bubble h1, .agy-bubble h2, .agy-bubble h3, .agy-bubble h4, .agy-bubble h5, .agy-bubble h6 { font-size: 1em; }
+  .agy-bubble ul, .agy-bubble ol { padding-inline-start: 1.5em; }
+  .agy-bubble blockquote { padding-inline-start: 8px; border-inline-start: 2px solid var(--border-strong); }
+  .agy-bubble blockquote p { margin: 0; }
+  .agy-bubble code { font-family: var(--font-mono); }
+  .agy-bubble pre { max-width: 100%; overflow: auto; padding: 4px 8px; border-radius: 6px; background: var(--bg-surface); }
+  .agy-bubble.is-collapsed {
+    max-height: calc(6em + 22px); overflow: hidden;
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent);
+  }
+  .prompt-toggle { align-self: flex-end; justify-self: end; width: fit-content; }
 
   /* Executor Row Header */
   .exec-header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -599,10 +661,29 @@
   .md-link { color: var(--codex-accent); text-decoration: underline; padding: 0; background: transparent; border: 0; font: inherit; cursor: pointer; }
   .narrow-drawer { display: none; }
   .narrow-drawer pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 35vh; overflow: auto; }
+  .narrow-drawer .agy-bubble { max-width: 100%; border-radius: 10px; }
   .narrow-run-list { display: flex; flex-wrap: wrap; gap: 5px; max-height: 24vh; overflow: auto; }
   @media (max-width: 680px) { .narrow-drawer { display: grid; gap: 8px; padding: 10px; } }
-  .quota-btn.quota-custom { background: var(--bg-inset); color: var(--ink-secondary); }
+  .quota-btn.quota-custom { background: var(--bg-inset); color: var(--ink-secondary); padding-left: 8px; }
+  .quota-btn.quota-claude { background: var(--claude-soft); color: var(--claude-accent); border-color: var(--border-claude); }
+  .quota-btn.quota-orch { background: var(--orch-soft); color: var(--orch-accent); border-color: var(--border-orch); }
   .quota-custom svg { display: none; }
+  .quota-note {
+    font-size: 11px; color: var(--ink-secondary); background: var(--bg-inset);
+    border: 1px solid var(--border-soft); border-radius: 8px; padding: 7px 9px;
+    margin-bottom: 8px; line-height: 1.45;
+  }
+  .quota-sec-head {
+    font-size: 11px; font-weight: 700; color: var(--ink-secondary);
+    margin: 8px 0 6px; padding-top: 8px; border-top: 1px solid var(--border-soft);
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .quota-stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 8px 0; }
+  .quota-stat {
+    background: var(--bg-inset); border: 1px solid var(--border-soft);
+    border-radius: 8px; padding: 6px 8px; font-size: 10.5px; color: var(--ink-muted);
+  }
+  .quota-stat strong { display: block; font-size: 13px; color: var(--ink-primary); margin: 2px 0; font-variant-numeric: tabular-nums; }
   .is-confirming { background: var(--warn-bg) !important; color: var(--warn-ink) !important; }
   [aria-busy="true"] { opacity: .65; cursor: wait; }
   .typing-dots { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-muted); padding: 2px 4px; }
@@ -628,14 +709,28 @@
   .composer {
     flex: 0 0 auto; border-top: 1px solid var(--border-soft);
     background: var(--bg-canvas); padding: 9px 14px;
-    display: flex; align-items: center; gap: 8px;
+    display: flex; flex-direction: column; gap: 6px;
   }
+  [hidden] { display: none !important; }
+  .composer-bar-top, .composer-bar-main, .composer-options { display: flex; align-items: center; gap: 5px; min-width: 0; }
+  .composer-bar-top, .composer-options { flex-wrap: wrap; }
+  .composer-bar-main button { flex-shrink: 0; white-space: nowrap; }
+  .composer-bar-top .pill-btn[aria-pressed="true"], .exec-filter-bar .pill-btn[aria-pressed="true"] {
+    color: var(--exec-accent); background: var(--exec-soft); border-color: var(--exec-border);
+  }
+  .dispatch-strategy { min-width: 0; width: 145px; max-width: 100%; padding: 2px 5px; font-size: 11px; }
   .composer-input {
     flex: 1; min-width: 0; border: 1px solid var(--border-soft); background: var(--bg-surface);
     color: var(--ink-primary); border-radius: 10px; padding: 8px 11px;
     font-family: inherit; font-size: 12.5px; outline: none;
   }
   .composer-input:focus { border-color: var(--codex-accent); }
+  #composer-input:focus { border-color: var(--exec-accent); box-shadow: 0 0 0 2px var(--exec-soft); }
+  .composer-pulse { animation: composerPulse 0.65s ease-out; }
+  @keyframes composerPulse {
+    25% { background-color: var(--exec-soft); border-top-color: var(--exec-accent); }
+  }
+  @media (prefers-reduced-motion: reduce) { .composer-pulse { animation: none; } }
 
   /* Popovers & Modals */
   .popover {
@@ -739,6 +834,13 @@
     .topbar-left, .topbar-right, .fast-wrap { gap: 4px; }
     #executor-seg .seg-btn { padding-inline: 7px; }
     .composer { padding-inline: 9px; gap: 5px; }
+    .composer-bar-main button { padding-inline: 7px; }
+    .narrow-run-list .pill-btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
+  }
+  @media (max-width: 420px) {
+    .topbar-right { margin-left: auto; }
+    .composer-options { flex-basis: 100%; }
+    .composer-options .dispatch-strategy { flex: 1; max-width: 145px; }
   }
 </style>
 </head>
@@ -765,6 +867,9 @@
       <stop offset="0%" stop-color="#EA4335"/>
       <stop offset="100%" stop-color="#EA4335" stop-opacity="0"/>
     </radialGradient>
+    <symbol id="icon-codex" viewBox="0 0 24 24"><path fill="currentColor" d="M22.28 9.82a5.98 5.98 0 0 0-.52-4.91 6.05 6.05 0 0 0-6.51-2.9A6.07 6.07 0 0 0 4.98 4.18a5.98 5.98 0 0 0-4 2.9 6.05 6.05 0 0 0 .74 7.1 5.98 5.98 0 0 0 .51 4.91 6.05 6.05 0 0 0 6.51 2.9A5.98 5.98 0 0 0 13.26 24a6.06 6.06 0 0 0 5.77-4.2 5.99 5.99 0 0 0 4-2.9 6.06 6.06 0 0 0-.75-7.08zm-9.02 12.61a4.48 4.48 0 0 1-2.88-1.04l.14-.08 4.78-2.76a.79.79 0 0 0 .39-.68v-6.74l2.02 1.17a.07.07 0 0 1 .04.05v5.58a4.5 4.5 0 0 1-4.49 4.5zM3.6 18.3a4.47 4.47 0 0 1-.53-3.01l.14.09 4.78 2.76a.77.77 0 0 0 .78 0l5.84-3.37v2.33a.08.08 0 0 1-.03.06L9.74 19.95a4.5 4.5 0 0 1-6.14-1.65zM2.34 7.9a4.49 4.49 0 0 1 2.37-1.97V11.6a.77.77 0 0 0 .39.68l5.81 3.35-2.02 1.17a.08.08 0 0 1-.07 0l-4.84-2.79A4.5 4.5 0 0 1 2.34 7.9zm16.6 3.86-5.84-3.37 2.02-1.16a.08.08 0 0 1 .07 0l4.83 2.79a4.49 4.49 0 0 1-.68 8.1v-5.68a.79.79 0 0 0-.4-.68zm2.01-3.02-.14-.09-4.77-2.78a.78.78 0 0 0-.79 0L9.41 9.23V6.9a.07.07 0 0 1 .03-.06l4.83-2.79a4.5 4.5 0 0 1 6.68 4.66zM8.31 12.86l-2.02-1.16a.08.08 0 0 1-.04-.06V6.07a4.5 4.5 0 0 1 7.38-3.45l-.14.08-4.78 2.76a.79.79 0 0 0-.39.68zm1.1-2.37 2.6-1.5 2.6 1.5v3l-2.6 1.5-2.6-1.5z"/></symbol>
+    <symbol id="icon-claude" viewBox="0 0 24 24"><path fill="currentColor" d="M12 0l2.25 6.57 6.24-3.06-3.06 6.24L24 12l-6.57 2.25 3.06 6.24-6.24-3.06L12 24l-2.25-6.57-6.24 3.06 3.06-6.24L0 12l6.57-2.25-3.06-6.24 6.24 3.06z"/></symbol>
+    <symbol id="icon-orchestrate" viewBox="0 0 24 24"><path d="M12 5.5l6.5 11.25h-13z" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="12" cy="5.5" r="3.2" fill="currentColor"/><circle cx="5.5" cy="16.75" r="3.2" fill="currentColor"/><circle cx="18.5" cy="16.75" r="3.2" fill="currentColor"/></symbol>
   </defs>
 </svg>
 <div class="app-shell" id="app-shell">
@@ -783,23 +888,23 @@
               </g>
             </svg>
           </span>
-          <span class="brand-badge brand-badge-codex" title="OpenAI Codex">
+          <span class="brand-badge brand-badge-codex" id="brand-exec-badge" title="OpenAI Codex">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M22.28 9.82a5.98 5.98 0 0 0-.52-4.91 6.05 6.05 0 0 0-6.51-2.9A6.07 6.07 0 0 0 4.98 4.18a5.98 5.98 0 0 0-4 2.9 6.05 6.05 0 0 0 .74 7.1 5.98 5.98 0 0 0 .51 4.91 6.05 6.05 0 0 0 6.51 2.9A5.98 5.98 0 0 0 13.26 24a6.06 6.06 0 0 0 5.77-4.2 5.99 5.99 0 0 0 4-2.9 6.06 6.06 0 0 0-.75-7.08zm-9.02 12.61a4.48 4.48 0 0 1-2.88-1.04l.14-.08 4.78-2.76a.79.79 0 0 0 .39-.68v-6.74l2.02 1.17a.07.07 0 0 1 .04.05v5.58a4.5 4.5 0 0 1-4.49 4.5zM3.6 18.3a4.47 4.47 0 0 1-.53-3.01l.14.09 4.78 2.76a.77.77 0 0 0 .78 0l5.84-3.37v2.33a.08.08 0 0 1-.03.06L9.74 19.95a4.5 4.5 0 0 1-6.14-1.65zM2.34 7.9a4.49 4.49 0 0 1 2.37-1.97V11.6a.77.77 0 0 0 .39.68l5.81 3.35-2.02 1.17a.08.08 0 0 1-.07 0l-4.84-2.79A4.5 4.5 0 0 1 2.34 7.9zm16.6 3.86-5.84-3.37 2.02-1.16a.08.08 0 0 1 .07 0l4.83 2.79a4.49 4.49 0 0 1-.68 8.1v-5.68a.79.79 0 0 0-.4-.68zm2.01-3.02-.14-.09-4.77-2.78a.78.78 0 0 0-.79 0L9.41 9.23V6.9a.07.07 0 0 1 .03-.06l4.83-2.79a4.5 4.5 0 0 1 6.68 4.66zM8.31 12.86l-2.02-1.16a.08.08 0 0 1-.04-.06V6.07a4.5 4.5 0 0 1 7.38-3.45l-.14.08-4.78 2.76a.79.79 0 0 0-.39.68zm1.1-2.37 2.6-1.5 2.6 1.5v3l-2.6 1.5-2.6-1.5z"/>
+              <use href="#icon-codex"/>
             </svg>
           </span>
         </div>
         <div>
-          <div class="brand-title">Antigravity × Codex</div>
+          <div class="brand-title" id="brand-title">Antigravity × Codex</div>
           <div class="brand-sub" data-i18n="brandSub">混合内核实时监控</div>
         </div>
       </div>
 
       <span class="label-quiet hide-narrow" data-i18n="nextDispatch">下一个派发任务给</span>
       <div class="seg-pill" id="executor-seg" role="group" aria-label="Executor">
-        <button class="seg-btn" data-exec="codex"><svg class="inline-ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M22.28 9.82a5.98 5.98 0 0 0-.52-4.91 6.05 6.05 0 0 0-6.51-2.9A6.07 6.07 0 0 0 4.98 4.18a5.98 5.98 0 0 0-4 2.9 6.05 6.05 0 0 0 .74 7.1 5.98 5.98 0 0 0 .51 4.91 6.05 6.05 0 0 0 6.51 2.9A5.98 5.98 0 0 0 13.26 24a6.06 6.06 0 0 0 5.77-4.2 5.99 5.99 0 0 0 4-2.9 6.06 6.06 0 0 0-.75-7.08zm-9.02 12.61a4.48 4.48 0 0 1-2.88-1.04l.14-.08 4.78-2.76a.79.79 0 0 0 .39-.68v-6.74l2.02 1.17a.07.07 0 0 1 .04.05v5.58a4.5 4.5 0 0 1-4.49 4.5zM3.6 18.3a4.47 4.47 0 0 1-.53-3.01l.14.09 4.78 2.76a.77.77 0 0 0 .78 0l5.84-3.37v2.33a.08.08 0 0 1-.03.06L9.74 19.95a4.5 4.5 0 0 1-6.14-1.65zM2.34 7.9a4.49 4.49 0 0 1 2.37-1.97V11.6a.77.77 0 0 0 .39.68l5.81 3.35-2.02 1.17a.08.08 0 0 1-.07 0l-4.84-2.79A4.5 4.5 0 0 1 2.34 7.9zm16.6 3.86-5.84-3.37 2.02-1.16a.08.08 0 0 1 .07 0l4.83 2.79a4.49 4.49 0 0 1-.68 8.1v-5.68a.79.79 0 0 0-.4-.68zm2.01-3.02-.14-.09-4.77-2.78a.78.78 0 0 0-.79 0L9.41 9.23V6.9a.07.07 0 0 1 .03-.06l4.83-2.79a4.5 4.5 0 0 1 6.68 4.66zM8.31 12.86l-2.02-1.16a.08.08 0 0 1-.04-.06V6.07a4.5 4.5 0 0 1 7.38-3.45l-.14.08-4.78 2.76a.79.79 0 0 0-.39.68zm1.1-2.37 2.6-1.5 2.6 1.5v3l-2.6 1.5-2.6-1.5z"/></svg>Codex</button>
-        <button class="seg-btn" data-exec="claude">Claude</button>
-        <button class="seg-btn" data-exec="auto" data-i18n="execAuto">三方</button>
+        <button class="seg-btn" data-exec="codex"><svg class="inline-ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><use href="#icon-codex"/></svg>Codex</button>
+        <button class="seg-btn" data-exec="claude"><svg class="inline-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-claude"/></svg><span>Claude</span></button>
+        <button class="seg-btn" data-exec="auto"><svg class="inline-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-orchestrate"/></svg><span data-i18n="execAuto">三方</span></button>
       </div>
 
       <div class="fast-wrap" id="fast-wrap">
@@ -847,9 +952,10 @@
       <div class="sidebar-search">
         <input class="search-input" id="search-input" type="search" placeholder="搜索对话或项目..." />
       </div>
+      <div class="exec-filter-bar" id="exec-filter-bar" role="group" aria-label="按引擎筛选"></div>
       <div class="sidebar-list" id="sidebar-list"></div>
       <div class="sidebar-footer">
-        <button class="btn-primary" style="flex:1" id="btn-new-dispatch">+ 新派单</button>
+        <button class="btn-primary" style="flex:1" id="btn-new-dispatch">+ 派单给 Codex</button>
       </div>
     </aside>
 
@@ -859,11 +965,21 @@
         <div class="stage-inner" id="stage-inner"></div>
       </div>
 
-      <!-- BOTTOM STEER / CONTINUE / STOP COMPOSER -->
-      <div class="composer" id="composer" style="display:none">
-        <input class="composer-input" id="composer-input" type="text" placeholder="中途纠偏（Steer）或回复继续..." />
-        <button class="btn-primary" id="btn-composer-send">发送</button>
-        <button class="btn-danger" id="btn-composer-stop" style="display:none">■ 停止</button>
+      <div class="composer" id="composer">
+        <div class="composer-bar-top">
+          <button class="pill-btn" id="cmp-dispatch-mode" data-composer-mode="dispatch" aria-pressed="true">+ 新派给 Codex</button>
+          <button class="pill-btn" id="cmp-reply-mode" data-composer-mode="reply" aria-pressed="false" hidden></button>
+          <div class="composer-options" id="cmp-options">
+            <button class="pill-btn" id="btn-cmp-worktree" aria-pressed="false">🌿 Worktree</button>
+            <button class="pill-btn" id="btn-cmp-readonly" aria-pressed="false" data-i18n="readOnly">👁 只读</button>
+            <select class="form-select dispatch-strategy" id="cmp-strategy" aria-label="编排策略" hidden></select>
+          </div>
+        </div>
+        <div class="composer-bar-main">
+          <input class="composer-input" id="composer-input" type="text" placeholder="输入 Codex 任务，回车派单…" disabled />
+          <button class="btn-primary" id="btn-composer-send" disabled>派给 Codex</button>
+          <button class="btn-danger" id="btn-composer-stop" hidden>■ 停止</button>
+        </div>
       </div>
     </main>
   </div>
@@ -872,7 +988,7 @@
 <!-- QUOTA POPOVER -->
 <div class="popover" id="pop-quota">
   <div class="pop-title">
-    <span data-i18n="quotaTitle">Codex 官方订阅额度</span>
+    <span id="quota-title">Codex 官方订阅额度</span>
     <span class="pill-btn" id="quota-plan-badge">PRO</span>
   </div>
   <div id="quota-pop-body"></div>
@@ -946,8 +1062,12 @@
 <div class="modal-backdrop" id="modal-dispatch">
   <div class="modal-box">
     <div class="pop-title" style="margin:0">
-      <span>发起新派单</span>
+      <span id="qd-title">派单给 Codex</span>
       <button class="icon-btn" id="close-dispatch">✕</button>
+    </div>
+    <div class="composer-options">
+      <div class="seg-pill" id="qd-exec-seg" role="group" aria-label="Executor"></div>
+      <select class="form-select dispatch-strategy" id="qd-strategy" aria-label="编排策略" hidden></select>
     </div>
     <div class="form-row">
       <label>任务说明</label>
@@ -989,15 +1109,20 @@
       tabTerminal: '终端',
       quotaTitle: 'Codex 官方订阅额度',
       menuTitle: '面板菜单',
-      emptyTitle: '暂无派单记录',
-      emptySub: '在 Antigravity 对话中让 Codex / Claude 干活，或点击下方按钮直接发起新派单。',
+      allEngines: '全部',
+      noRuns: '暂无历史派单',
+      noMatches: '无匹配结果',
+      focusComposer: '聚焦派单框',
+      readOnly: '👁 只读',
+      dispatchEnter: '在下方输入任务并按回车，即可派单。',
+      expandPrompt: '展开完整提示词 ▾',
+      collapsePrompt: '收起提示词 ▴',
+      loadingRun: '正在读取派单记录…',
+      strategy: '编排策略',
       stepTab: '执行过程',
       diffTab: '代码 Diff',
       planTab: '执行计划',
-      steerPlaceholder: '中途纠偏（Steer）：给运行中的 Codex 补充要求，无需重启...',
-      continuePlaceholder: '回复并继续（在原会话与工作目录接着改）...',
       sendSteer: '注入纠偏',
-      sendContinue: '回复并继续',
       stopRun: '■ 停止',
       cmdCalled: '已调用',
       passed: '通过',
@@ -1016,15 +1141,20 @@
       tabTerminal: 'TTY',
       quotaTitle: 'Official Codex Quota',
       menuTitle: 'Menu',
-      emptyTitle: 'No dispatches yet',
-      emptySub: 'Ask Antigravity to delegate a task to Codex or Claude, or start one below.',
+      allEngines: 'All',
+      noRuns: 'No dispatch history yet',
+      noMatches: 'No matching runs',
+      focusComposer: 'Focus dispatch input',
+      readOnly: '👁 Read-only',
+      dispatchEnter: 'Enter a task below and press Enter to dispatch.',
+      expandPrompt: 'Expand full prompt ▾',
+      collapsePrompt: 'Collapse prompt ▴',
+      loadingRun: 'Loading run…',
+      strategy: 'Orchestration strategy',
       stepTab: 'Execution',
       diffTab: 'Diff',
       planTab: 'Plan',
-      steerPlaceholder: 'Mid-turn Steer: guide running Codex without restarting...',
-      continuePlaceholder: 'Reply & continue in the same thread/workspace...',
       sendSteer: 'Steer',
-      sendContinue: 'Continue',
       stopRun: '■ Stop',
       cmdCalled: 'Ran',
       passed: 'Pass',
@@ -1219,7 +1349,7 @@
       runs: [
         {
           runId: 'run-demo-1',
-          cwd: '/Users/dev/login-keyboard-nav',
+          cwd: '/demo/login-keyboard-nav',
           projectName: '登录页键盘导航',
           executor: 'codex',
           kind: 'dispatch',
@@ -1229,7 +1359,7 @@
           effort: 'medium',
           speed: 'fast',
           sandbox: 'workspace-write',
-          worktreePath: '/Users/dev/login-keyboard-nav/.worktrees/ac-codex-kbd',
+          worktreePath: '/demo/login-keyboard-nav/.worktrees/ac-codex-kbd',
           branch: 'ac/codex/kbd-focus',
           threadId: 'thr_01demo98f2',
           roundNumber: 1,
@@ -1269,7 +1399,7 @@
               status: 'running',
               startedAt: new Date(Date.now() - 2000).toISOString(),
               durationMs: 2000,
-              output: 'RUN  v2.1.4 /Users/dev/login-keyboard-nav\n ❯ tests/keyboard-navigation.spec.ts (4 tests)\n   ✓ focuses email input on initial mount (18ms)\n   ✓ cycles focus with Tab / Shift+Tab...',
+              output: 'RUN  v2.1.4 /demo/login-keyboard-nav\n ❯ tests/keyboard-navigation.spec.ts (4 tests)\n   ✓ focuses email input on initial mount (18ms)\n   ✓ cycles focus with Tab / Shift+Tab...',
             },
           ],
           diffFiles: [
@@ -1311,7 +1441,7 @@
         },
         {
           runId: 'run-demo-2',
-          cwd: '/Users/dev/login-keyboard-nav',
+          cwd: '/demo/login-keyboard-nav',
           projectName: '登录页键盘导航',
           executor: 'claude',
           kind: 'dispatch',
@@ -1344,7 +1474,7 @@
         },
         {
           runId: 'run-demo-3',
-          cwd: '/Users/dev/login-keyboard-nav',
+          cwd: '/demo/login-keyboard-nav',
           projectName: '登录页键盘导航',
           executor: 'orchestrate',
           kind: 'orchestrate',
@@ -1394,11 +1524,11 @@
           return {
             unchanged: false,
             seq: ++state.seq,
-            cwd: '/Users/dev/login-keyboard-nav',
+            cwd: '/demo/login-keyboard-nav',
             settings: state.settings,
             groups: [
               {
-                cwd: '/Users/dev/login-keyboard-nav',
+                cwd: '/demo/login-keyboard-nav',
                 projectName: '登录页键盘导航',
                 activeCount: state.runs.filter((r) => r.status === 'running').length,
                 runs: state.runs,
@@ -1409,12 +1539,28 @@
           };
         }
         if (name === 'ac_app_quota') {
-          return {
+          const codex = {
             available: true,
             planType: 'pro',
             resetCreditsCount: 2,
             primary: { usedPercent: 28, remainingPercent: 72, resetsAtSec: Math.floor(Date.now() / 1000) + 8280, windowDurationMins: 300 },
             secondary: { usedPercent: 41, remainingPercent: 59, resetsAtSec: Math.floor(Date.now() / 1000) + 362800, windowDurationMins: 10080 },
+          };
+          const claudeRuns = state.runs.filter((r) => r.executor === 'claude');
+          return {
+            ...codex,
+            codex,
+            claude: {
+              available: false,
+              installed: true,
+              mode: 'oauth',
+              providerHost: '',
+              loggedIn: true,
+              subscriptionType: 'max',
+              model: 'claude-sonnet-4-6',
+              today: { calls: claudeRuns.length, tokens: 43200, costUsd: 0.084 },
+              week: { calls: Math.max(6, claudeRuns.length), tokens: 268000, costUsd: 0.512 },
+            },
           };
         }
         if (name === 'ac_app_models') {
@@ -1451,6 +1597,10 @@
             r.phaseLabel = { zh: '已中止本单', en: 'Cancelled' };
             r.pendingInteractions = [];
             return { ok: true };
+          }
+          if (args.action === 'delete_run') {
+            state.runs = state.runs.filter((x) => x.runId !== args.runId);
+            return { ok: true, deleted: args.runId };
           }
           if (args.action === 'add_comment') {
             const c = { id: `cmt-${Date.now()}`, path: args.filePath, line: args.line, text: args.text, resolved: false };
@@ -1494,19 +1644,41 @@
             };
           }
           if (args.action === 'dispatch_quick') {
+            const prompt = typeof args.text === 'string' ? args.text.trim() : '';
+            if (!prompt) return { ok: false, error: 'Prompt text cannot be empty.' };
+            const rawExec = args.executor || state.settings.preferredExecutor || 'codex';
+            const executor = rawExec === 'auto' ? 'orchestrate' : rawExec;
+            const strategy = executor === 'orchestrate' ? (args.strategy || 'auto') : '';
             const nr = {
-              ...JSON.parse(JSON.stringify(state.runs[0])),
               runId: `run-${Date.now().toString(36)}`,
-              title: args.text.slice(0, 60),
-              prompt: args.text,
-              executor: state.settings.preferredExecutor === 'auto' ? 'orchestrate' : state.settings.preferredExecutor,
+              cwd: args.cwd || '/Users/dev/login-keyboard-nav',
+              executor,
+              kind: executor === 'orchestrate' ? 'orchestrate' : 'dispatch',
+              strategy,
+              title: executor === 'orchestrate' ? `[${strategy}] ${prompt.slice(0, 52)}` : prompt.slice(0, 60),
+              prompt,
+              model: executor === 'claude' ? 'claude-sonnet-4-6' : executor === 'orchestrate' ? 'multi' : 'gpt-5.4',
+              effort: executor === 'codex' ? 'high' : '',
+              speed: 'inherit',
+              sandbox: args.sandbox || state.settings.defaultSandbox || 'workspace-write',
+              worktreePath: args.worktree ? '/Users/dev/login-keyboard-nav/.worktrees/ac-demo' : '',
+              branch: args.worktree ? `ac/${executor}/demo` : '',
+              roundNumber: 1,
+              status: 'running',
+              phase: 'thinking',
+              phaseLabel: { zh: '正在启动执行...', en: 'Starting...' },
               startedAt: new Date().toISOString(),
               durationMs: 1200,
               estimatedProgress: 16,
+              plan: [],
               pendingInteractions: [],
               steps: [{ id: 's0', type: 'thought', text: '正在分析任务需求与代码结构...', status: 'completed' }],
               diffFiles: [],
               reviewComments: [],
+              finalOutput: '',
+              streamText: '',
+              tokenUsage: { totalTokens: 0, cacheHitRate: 0, compactions: 0 },
+              sessionHealth: { level: 'ok', reasons: [], ctxRatio: 0, compactions: 0 },
             };
             state.runs.unshift(nr);
             return { ok: true, runId: nr.runId };
@@ -1528,6 +1700,15 @@
     collapsedCard: false,
     narrowOpen: false,
     expandedCmds: new Set(),
+    expandedPrompts: new Set(),
+    collapsedGroups: new Set(),
+    execFilter: 'all',
+    composerMode: 'dispatch',
+    composerWorktree: false,
+    composerReadonly: false,
+    composerStrategy: 'auto',
+    qdExecutor: 'codex',
+    qdStrategy: 'auto',
     editingLineKey: '',
     search: '',
     seq: 0,
@@ -1756,23 +1937,69 @@
     });
     $('m-lang-val').textContent = S.settings.lang === 'en' ? 'EN' : '中文';
     $('m-autofollow-val').textContent = S.settings.autoFollow ? (S.settings.lang === 'en' ? 'On' : '开') : (S.settings.lang === 'en' ? 'Off' : '关');
+    renderStrategySelect('cmp-strategy', S.composerStrategy);
+    renderStrategySelect('qd-strategy', S.qdStrategy);
+  }
+
+  const EXECUTORS = ['codex', 'claude', 'orchestrate'];
+  const STRATEGIES = {
+    auto: ['自动路由', 'Auto Route'],
+    'claude-impl-codex-review': ['Claude 实现 · Codex 审查', 'Claude builds · Codex reviews'],
+    'codex-impl-claude-review': ['Codex 实现 · Claude 审查', 'Codex builds · Claude reviews'],
+    'dual-worktree-race': ['双 Worktree 赛马', 'Dual Worktree Race'],
+  };
+  const isEnglish = () => S.settings.lang === 'en';
+  const preferredExecutor = () => S.settings.preferredExecutor || 'codex';
+  const engineFor = (executor) => executor === 'auto' ? 'orchestrate' : executor;
+  const preferenceFor = (engine) => engine === 'orchestrate' ? 'auto' : engine;
+  const engineName = (engine) => engine === 'orchestrate' ? t('execAuto') : engine === 'claude' ? 'Claude' : 'Codex';
+  const engineTitle = (engine) => engine === 'orchestrate'
+    ? (isEnglish() ? '3-Way Orchestration' : '三方自动编排')
+    : engine === 'claude' ? 'Claude Code' : 'Codex';
+  const isRunActive = (run) => ['queued', 'connecting', 'running', 'waiting_user'].includes(run?.status);
+  const primaryClass = (engine) => 'btn-primary' + (engine === 'orchestrate' ? ' orch' : engine === 'claude' ? ' claude' : '');
+  const engineIcon = (engine) => `<svg class="inline-ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><use href="#icon-${esc(engine)}"/></svg>`;
+  const dispatchLabel = (engine) => isEnglish()
+    ? (engine === 'orchestrate' ? 'Start 3-Way' : `Dispatch ${engineName(engine)}`)
+    : (engine === 'orchestrate' ? '发起三方编排' : `派单给 ${engineName(engine)}`);
+
+  function renderStrategySelect(id, value) {
+    const select = $(id);
+    select.setAttribute('aria-label', t('strategy'));
+    select.innerHTML = Object.entries(STRATEGIES).map(([key, labels]) =>
+      `<option value="${key}">${labels[isEnglish() ? 1 : 0]}</option>`).join('');
+    select.value = value;
+  }
+
+  function toggleExecutorButtons(container, selected) {
+    document.querySelectorAll(`#${container} .seg-btn`).forEach((button) => {
+      const active = button.dataset.exec === selected;
+      button.classList.toggle(`active-${button.dataset.exec}`, active);
+      button.setAttribute('aria-pressed', String(active));
+    });
   }
 
   /* ==================== RENDER TOP BAR & QUOTA ==================== */
   function renderTopBar() {
-    const exec = S.settings.preferredExecutor || 'codex';
-    document.querySelectorAll('#executor-seg .seg-btn').forEach((btn) => {
-      btn.classList.remove('active-codex', 'active-claude', 'active-auto');
-      if (btn.dataset.exec === exec) {
-        btn.classList.add(exec === 'claude' ? 'active-claude' : exec === 'auto' ? 'active-auto' : 'active-codex');
-      }
-    });
+    const exec = preferredExecutor();
+    const engine = engineFor(exec);
+    toggleExecutorButtons('executor-seg', exec);
+    const brandName = exec === 'auto' && !isEnglish() ? '三方编排' : engineName(engine);
+    $('brand-title').textContent = `Antigravity × ${brandName}`;
+    const badge = $('brand-exec-badge');
+    badge.dataset.engine = engine;
+    badge.title = engineTitle(engine);
+    badge.querySelector('use').setAttribute('href', `#icon-${engine}`);
+    const newDispatch = $('btn-new-dispatch');
+    newDispatch.className = primaryClass(engine);
+    newDispatch.textContent = '+ ' + dispatchLabel(engine);
+    if ($('modal-dispatch').classList.contains('open')) renderDispatchModal();
 
     const isFast = S.settings.codexSpeed === 'fast';
     $('btn-fast').classList.toggle('on', isFast);
     $('btn-fast-inherit').style.display = S.settings.codexSpeed !== 'inherit' ? 'inline-flex' : 'none';
     $('m-fast-inherit').style.display = S.settings.codexSpeed === 'inherit' ? 'none' : '';
-    $('fast-wrap').style.opacity = exec === 'claude' ? '0.45' : '1';
+    $('fast-wrap').style.display = exec === 'claude' ? 'none' : '';
 
     const effortBadge = S.settings.codexEffort && S.settings.codexEffort !== 'inherit'
       ? S.settings.codexEffort === 'auto' ? '智能' : S.settings.codexEffort
@@ -1783,64 +2010,213 @@
     const mLabel = model
       ? `${model}${effort ? ' · ' + effort : ''}${provider && provider !== 'openai' ? ' (' + provider + ')' : ''}`
       : effortBadge ? `默认 · ${effortBadge}` : t('followConfig');
-    $('model-cfg-lbl').textContent = mLabel;
+    const claudeHost = S.quota?.claude?.providerHost || '';
+    const claudeModel = S.settings.claudeModel || S.quota?.claude?.model || '';
+    $('model-cfg-lbl').textContent = exec === 'claude'
+      ? (claudeModel ? `${claudeModel}${claudeHost ? ' (' + claudeHost + ')' : ''}` : claudeHost ? `Claude (${claudeHost})` : (isEnglish() ? 'Claude · Default' : 'Claude · 默认'))
+      : exec === 'auto' ? (isEnglish() ? '3-Way · Auto Route' : '三方 · 自动路由') : mLabel;
 
-    const anyActive = S.runs.some((r) => ['connecting', 'running', 'waiting_user'].includes(r.status));
+    const anyActive = S.runs.some(isRunActive);
     $('sync-dot').className = `sync-dot ${anyActive ? 'busy' : ''}`;
 
     // Sidebar view tabs
     document.querySelectorAll('.nav-tab').forEach((tab) => {
       tab.classList.toggle('active', tab.dataset.view === S.view);
     });
+    renderQuota();
   }
 
-  function renderQuota() {
-    const q = S.quota;
-    const arc = $('quota-arc');
-    const pctEl = $('quota-pct');
-    const provider = S.codexConfig?.modelProvider;
-    const custom = q?.customProvider || ((!q?.available || !q.primary) && provider && provider.toLowerCase() !== 'openai' ? provider : '');
-    $('btn-quota').classList.toggle('quota-custom', Boolean(custom));
-    $('btn-quota').title = custom ? `当前模型源：${custom}` : 'Codex 额度';
-    if (!q || !q.available || !q.primary) {
-      pctEl.textContent = custom ? (custom.length > 14 ? '自定义源' : custom) : '--%';
-      arc.setAttribute('stroke-dashoffset', '62.83');
-      arc.setAttribute('stroke', 'var(--ink-muted)');
-      $('quota-plan-badge').textContent = custom ? '自定义源' : 'CLI';
-      const detail = custom
-        ? `当前使用自定义模型源（${custom}），ChatGPT 官方 5h/7d 额度接口不适用`
-        : q?.error || '正在读取官方 Codex 订阅额度…';
-      $('quota-pop-body').innerHTML = `<p style="color:var(--ink-secondary)">${esc(detail)}</p>
-        <button class="pill-btn" id="btn-quota-refresh">↻ 刷新</button>`;
-      positionPopover();
-      return;
+  function fmtCostUsd(v) {
+    const num = Number(v || 0);
+    if (!Number.isFinite(num) || num <= 0) return '$0';
+    if (num < 0.01) return `$${num.toFixed(4)}`;
+    return `$${num.toFixed(2)}`;
+  }
+
+  function renderCodexQuotaBlock(q, custom) {
+    const hasOfficial = Boolean(q && q.available && q.primary);
+    let html = '';
+    if (custom) {
+      html += `<div class="quota-note">${isEnglish()
+        ? `Codex currently routes via custom provider (<strong>${esc(custom)}</strong>); requests do not consume the ChatGPT subscription quota below.`
+        : `当前 Codex 使用自定义源（<strong>${esc(custom)}</strong>），实际请求不消耗 ChatGPT 官方订阅额度。`}</div>`;
+    }
+    if (!hasOfficial) {
+      if (!custom) {
+        const detail = q?.error || (isEnglish() ? 'Loading official Codex quota…' : '正在读取官方 Codex 订阅额度…');
+        html += `<p style="color:var(--ink-secondary);margin:0 0 8px">${esc(detail)}</p>`;
+      }
+      return html;
     }
     const rem = q.primary.remainingPercent;
     const used = q.primary.usedPercent;
     const color = used >= 90 ? '#d94d42' : used >= 70 ? '#e08d28' : '#2c9a68';
-    const circ = 62.83;
-    arc.setAttribute('stroke', color);
-    arc.setAttribute('stroke-dashoffset', String((circ * (1 - rem / 100)).toFixed(2)));
-    pctEl.textContent = `${rem}%`;
-    $('quota-plan-badge').textContent = String(q.planType || 'PRO').toUpperCase();
-
     const w2 = q.secondary;
     const c2 = w2 ? (w2.usedPercent >= 90 ? '#d94d42' : w2.usedPercent >= 70 ? '#e08d28' : '#3a6678') : '#3a6678';
-    $('quota-pop-body').innerHTML = `
+    if (custom) {
+      html += `<div style="font-size:10.5px;color:var(--ink-muted);margin-bottom:6px">${isEnglish() ? 'ChatGPT Account Reference' : 'ChatGPT 官方账户参考额度'} (${esc(String(q.planType || 'PRO').toUpperCase())})</div>`;
+    }
+    html += `
       <div class="quota-row">
-        <div class="quota-row-top"><span>5 小时滑动窗口</span><strong>剩 ${rem}%</strong></div>
+        <div class="quota-row-top"><span>${isEnglish() ? '5h Sliding Window' : '5 小时滑动窗口'}</span><strong>${isEnglish() ? `${rem}% left` : `剩 ${rem}%`}</strong></div>
         <div class="quota-bar"><div class="quota-bar-fill" style="width:${rem}%;background:${color}"></div></div>
-        <div style="font-size:10.5px;color:var(--ink-muted);margin-top:3px">已用 ${used}% · ${esc(fmtCountdown(q.primary.resetsAtSec))}</div>
+        <div style="font-size:10.5px;color:var(--ink-muted);margin-top:3px">${isEnglish() ? `Used ${used}%` : `已用 ${used}%`} · ${esc(fmtCountdown(q.primary.resetsAtSec))}</div>
       </div>
       ${w2 ? `
       <div class="quota-row">
-        <div class="quota-row-top"><span>7 天周额度</span><strong>剩 ${w2.remainingPercent}%</strong></div>
+        <div class="quota-row-top"><span>${isEnglish() ? '7d Weekly Limit' : '7 天周额度'}</span><strong>${isEnglish() ? `${w2.remainingPercent}% left` : `剩 ${w2.remainingPercent}%`}</strong></div>
         <div class="quota-bar"><div class="quota-bar-fill" style="width:${w2.remainingPercent}%;background:${c2}"></div></div>
-        <div style="font-size:10.5px;color:var(--ink-muted);margin-top:3px">已用 ${w2.usedPercent}% · ${esc(fmtCountdown(w2.resetsAtSec))}</div>
+        <div style="font-size:10.5px;color:var(--ink-muted);margin-top:3px">${isEnglish() ? `Used ${w2.usedPercent}%` : `已用 ${w2.usedPercent}%`} · ${esc(fmtCountdown(w2.resetsAtSec))}</div>
       </div>` : ''}
+    `;
+    return html;
+  }
+
+  function renderClaudeQuotaBlock(cq) {
+    if (!cq) {
+      return `<p style="color:var(--ink-secondary);margin:0 0 8px">${isEnglish() ? 'Loading Claude Code status…' : '正在读取 Claude Code 来源与用量…'}</p>`;
+    }
+    const sourceText = cq.mode === 'custom-proxy'
+      ? (isEnglish() ? `Custom proxy (${cq.providerHost})` : `自定义兼容源（${cq.providerHost}）`)
+      : cq.mode === 'oauth'
+        ? (isEnglish() ? `Anthropic OAuth${cq.subscriptionType ? ` (${cq.subscriptionType.toUpperCase()})` : ''}` : `Anthropic 官方订阅${cq.subscriptionType ? `（${cq.subscriptionType.toUpperCase()}）` : ''}`)
+        : cq.mode === 'api-key'
+          ? (isEnglish() ? 'Anthropic API Key (pay-as-you-go)' : 'Anthropic API Key 按量计费')
+          : 'Claude Code CLI';
+    const note = cq.mode === 'custom-proxy'
+      ? (isEnglish() ? 'Third-party proxy balances are managed by the provider; live local AC usage is tracked below.' : '第三方兼容源余额由服务商端统计，Claude CLI 暂无剩余百分比接口；下方为本机 AC 实时统计。')
+      : (isEnglish() ? 'Claude Code CLI does not expose a remaining-percentage API; live local AC usage is shown below.' : 'Claude Code CLI 暂无官方剩余百分比接口，下方展示本机 AC 实时消耗统计。');
+    const today = cq.today || { calls: 0, tokens: 0, costUsd: 0 };
+    const week = cq.week || { calls: 0, tokens: 0, costUsd: 0 };
+    return `
+      <div class="quota-note">
+        <div><strong>${isEnglish() ? 'Source: ' : '接入来源：'}</strong>${esc(sourceText)}</div>
+        ${cq.model ? `<div style="margin-top:2px"><strong>${isEnglish() ? 'Model: ' : '当前模型：'}</strong><code>${esc(cq.model)}</code></div>` : ''}
+        <div style="margin-top:4px;color:var(--ink-muted)">${esc(note)}</div>
+      </div>
+      <div class="quota-stat-grid">
+        <div class="quota-stat">
+          <span>${isEnglish() ? 'Today (AC)' : '今日 AC 派单'}</span>
+          <strong>${today.calls} ${isEnglish() ? 'runs' : '次'}</strong>
+          <span>${fmtTokens(today.tokens)} · ${fmtCostUsd(today.costUsd)}</span>
+        </div>
+        <div class="quota-stat">
+          <span>${isEnglish() ? 'Last 7 Days' : '近 7 天累计'}</span>
+          <strong>${week.calls} ${isEnglish() ? 'runs' : '次'}</strong>
+          <span>${fmtTokens(week.tokens)} · ${fmtCostUsd(week.costUsd)}</span>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderQuota() {
+    const exec = preferredExecutor();
+    const q = S.quota;
+    const codexQ = q?.codex || q;
+    const claudeQ = q?.claude || null;
+    const btn = $('btn-quota');
+    const arc = $('quota-arc');
+    const pctEl = $('quota-pct');
+    const titleEl = $('quota-title');
+    const badgeEl = $('quota-plan-badge');
+    const bodyEl = $('quota-pop-body');
+
+    const codexProvider = S.codexConfig?.modelProvider || codexQ?.codexConfig?.modelProvider || '';
+    const codexCustom = codexQ?.customProvider || (codexProvider && codexProvider.toLowerCase() !== 'openai' ? codexProvider : '');
+    const hasCodexOfficial = Boolean(codexQ && codexQ.available && codexQ.primary);
+
+    btn.classList.remove('quota-custom', 'quota-claude', 'quota-orch');
+
+    if (exec === 'claude') {
+      btn.classList.add('quota-custom', 'quota-claude');
+      const host = claudeQ?.providerHost || '';
+      const sub = claudeQ?.subscriptionType ? claudeQ.subscriptionType.toUpperCase() : '';
+      const shortHost = host ? (host.length > 14 ? (isEnglish() ? 'Custom' : '自定义源') : host) : '';
+      const pillText = shortHost || (sub ? `Claude ${sub}` : claudeQ?.today?.costUsd > 0 ? fmtCostUsd(claudeQ.today.costUsd) : (isEnglish() ? 'Claude' : 'Claude 用量'));
+      pctEl.textContent = pillText;
+      btn.title = host
+        ? (isEnglish() ? `Claude source: ${host}` : `Claude 模型源：${host}`)
+        : (isEnglish() ? 'Claude Code Usage & Source' : 'Claude Code 用量与来源');
+      titleEl.textContent = isEnglish() ? 'Claude Code Usage & Source' : 'Claude Code 用量与来源';
+      badgeEl.textContent = host ? (isEnglish() ? 'Custom' : '自定义源') : sub || (claudeQ?.mode === 'api-key' ? 'API' : 'CLI');
+      bodyEl.innerHTML = `
+        ${renderClaudeQuotaBlock(claudeQ)}
+        <div style="display:flex;justify-content:flex-end;border-top:1px solid var(--border-soft);padding-top:8px">
+          <button class="pill-btn" id="btn-quota-refresh">↻ ${isEnglish() ? 'Refresh' : '刷新'}</button>
+        </div>
+      `;
+      positionPopover();
+      return;
+    }
+
+    if (exec === 'auto') {
+      titleEl.textContent = isEnglish() ? '3-Way · Dual-Engine Quota' : '三方编排 · 双端额度';
+      badgeEl.textContent = isEnglish() ? 'Dual' : '双端';
+      if (hasCodexOfficial && !codexCustom) {
+        const rem = codexQ.primary.remainingPercent;
+        const used = codexQ.primary.usedPercent;
+        const color = used >= 90 ? '#d94d42' : used >= 70 ? '#e08d28' : '#2c9a68';
+        arc.setAttribute('stroke', color);
+        arc.setAttribute('stroke-dashoffset', String((62.83 * (1 - rem / 100)).toFixed(2)));
+        pctEl.textContent = `${rem}%`;
+      } else {
+        btn.classList.add('quota-custom', 'quota-orch');
+        pctEl.textContent = isEnglish() ? 'Dual' : '双端额度';
+      }
+      btn.title = isEnglish() ? '3-Way Dual-Engine Quota (Codex + Claude)' : '三方编排：Codex + Claude 双端额度';
+      const claudeBadge = claudeQ?.providerHost ? (isEnglish() ? 'Custom' : '自定义源') : claudeQ?.subscriptionType ? claudeQ.subscriptionType.toUpperCase() : 'CLI';
+      bodyEl.innerHTML = `
+        <div class="quota-sec-head" style="margin-top:0;padding-top:0;border-top:0">
+          <span>Codex</span>
+          <span>${esc(codexCustom || (hasCodexOfficial ? String(codexQ.planType || 'PRO').toUpperCase() : 'CLI'))}</span>
+        </div>
+        ${renderCodexQuotaBlock(codexQ, codexCustom)}
+        <div class="quota-sec-head">
+          <span>Claude Code</span>
+          <span>${esc(claudeBadge)}</span>
+        </div>
+        ${renderClaudeQuotaBlock(claudeQ)}
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--ink-muted);border-top:1px solid var(--border-soft);padding-top:8px">
+          <span>${hasCodexOfficial ? (isEnglish() ? `Reset credits: ${codexQ.resetCreditsCount || 0}` : `Codex 重置券：${codexQ.resetCreditsCount || 0} 次`) : ''}</span>
+          <button class="pill-btn" id="btn-quota-refresh">↻ ${isEnglish() ? 'Refresh' : '刷新'}</button>
+        </div>
+      `;
+      positionPopover();
+      return;
+    }
+
+    // Codex mode
+    titleEl.textContent = codexCustom
+      ? (isEnglish() ? 'Codex Source & Quota' : 'Codex 来源与额度')
+      : t('quotaTitle');
+    btn.title = codexCustom
+      ? (isEnglish() ? `Codex source: ${codexCustom}` : `当前 Codex 模型源：${codexCustom}`)
+      : (isEnglish() ? 'Codex 5h / 7d Quota' : 'Codex 官方 5h / 7d 额度');
+
+    if (codexCustom) {
+      btn.classList.add('quota-custom');
+      pctEl.textContent = codexCustom.length > 14 ? (isEnglish() ? 'Custom' : '自定义源') : codexCustom;
+      badgeEl.textContent = isEnglish() ? 'Custom' : '自定义源';
+    } else if (hasCodexOfficial) {
+      const rem = codexQ.primary.remainingPercent;
+      const used = codexQ.primary.usedPercent;
+      const color = used >= 90 ? '#d94d42' : used >= 70 ? '#e08d28' : '#2c9a68';
+      arc.setAttribute('stroke', color);
+      arc.setAttribute('stroke-dashoffset', String((62.83 * (1 - rem / 100)).toFixed(2)));
+      pctEl.textContent = `${rem}%`;
+      badgeEl.textContent = String(codexQ.planType || 'PRO').toUpperCase();
+    } else {
+      arc.setAttribute('stroke-dashoffset', '62.83');
+      arc.setAttribute('stroke', 'var(--ink-muted)');
+      pctEl.textContent = '--%';
+      badgeEl.textContent = 'CLI';
+    }
+
+    bodyEl.innerHTML = `
+      ${renderCodexQuotaBlock(codexQ, codexCustom)}
       <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--ink-muted);border-top:1px solid var(--border-soft);padding-top:8px">
-        <span>重置券：${q.resetCreditsCount || 0} 次</span>
-        <button class="pill-btn" id="btn-quota-refresh">↻ 刷新</button>
+        <span>${hasCodexOfficial ? (isEnglish() ? `Reset credits: ${codexQ.resetCreditsCount || 0}` : `重置券：${codexQ.resetCreditsCount || 0} 次`) : ''}</span>
+        <button class="pill-btn" id="btn-quota-refresh">↻ ${isEnglish() ? 'Refresh' : '刷新'}</button>
       </div>
     `;
     positionPopover();
@@ -1851,36 +2227,57 @@
     const listEl = $('sidebar-list');
     const q = S.search.trim().toLowerCase();
     const groups = S.groups || [];
-    if (groups.length === 0) {
-      S.sidebarHtml = '';
-      listEl.innerHTML = `<div style="padding:20px 10px;text-align:center;color:var(--ink-muted);font-size:12px">暂无历史派单</div>`;
-      return;
+    const counts = { all: S.runs.length, codex: 0, claude: 0, orchestrate: 0 };
+    for (const run of S.runs) {
+      if (EXECUTORS.includes(run.executor)) counts[run.executor]++;
+    }
+    const filters = ['all', ...EXECUTORS].map((engine) => `
+      <button class="pill-btn" data-engine="${engine}" data-exec-filter="${engine}" aria-pressed="${S.execFilter === engine}">
+        ${engine === 'all' ? t('allEngines') : engineName(engine)}
+        ${counts[engine] ? `<span class="count-pill">${counts[engine]}</span>` : ''}
+      </button>`).join('');
+    if (filters !== S.filterHtml) {
+      S.filterHtml = filters;
+      $('exec-filter-bar').innerHTML = filters;
     }
 
     let html = '';
     for (const g of groups) {
       const matched = (g.runs || []).filter(
-        (r) => !q || String(r.title || '').toLowerCase().includes(q) || String(g.projectName || '').toLowerCase().includes(q),
+        (r) => (S.execFilter === 'all' || r.executor === S.execFilter) &&
+          (!q || String(r.title || '').toLowerCase().includes(q) || String(g.projectName || '').toLowerCase().includes(q)),
       );
       if (matched.length === 0) continue;
+      const groupKey = String(g.cwd || g.projectName || '');
+      const collapsed = !q && S.collapsedGroups.has(groupKey);
+      const activeDotCls = matched.some((r) => isRunActive(r) && r.executor === 'claude') ? 'running-claude' : 'running';
       html += `
-        <div class="group-header">
-          <span>▾ 📁 ${esc(g.projectName)}</span>
+        <button type="button" class="group-header" data-toggle-group="${esc(groupKey)}" aria-expanded="${!collapsed}">
+          <span class="group-header-title"><span class="group-chevron">${collapsed ? '▸' : '▾'}</span>📁 ${esc(g.projectName)}</span>
           <span class="group-count">
-            ${g.activeCount > 0 ? `<span class="status-dot running"></span>` : ''}
+            ${matched.some(isRunActive) ? `<span class="status-dot ${activeDotCls}"></span>` : ''}
             ${matched.length}
           </span>
-        </div>
+        </button>
       `;
+      if (collapsed) continue;
       for (const r of matched) {
         const selected = S.activeRun && S.activeRun.runId === r.runId ? 'selected' : '';
         const dotCls = r.status === 'running' && r.executor === 'claude' ? 'running-claude' : r.status;
         const icon = r.executor === 'claude' ? '◈' : r.executor === 'orchestrate' ? '⚡' : '⚙';
+        const delKey = `${r.runId}:delete_run`;
+        const delConfirm = confirmations.get(delKey);
+        const delBtn = !isRunActive(r)
+          ? `<button type="button" class="run-item-del${delConfirm ? ' is-confirming' : ''}" data-del-run="${esc(r.runId)}" data-confirm-key="${esc(delKey)}" title="${isEnglish() ? 'Delete run' : '删除此记录'}" aria-label="${isEnglish() ? 'Delete run' : '删除此记录'}">${delConfirm ? esc(delConfirm.label) : '✕'}</button>`
+          : '';
         html += `
           <div class="run-item ${selected}" data-run-id="${esc(r.runId)}">
             <div class="run-item-top">
               <div class="run-item-title">${esc(r.title)}</div>
-              <span class="status-dot ${esc(dotCls)}"></span>
+              <span class="run-item-right">
+                ${delBtn}
+                <span class="status-dot ${esc(dotCls)}"></span>
+              </span>
             </div>
             <div class="run-item-meta">
               <span>✦→${icon}</span>
@@ -1892,7 +2289,10 @@
         `;
       }
     }
-    const content = html || `<div style="padding:20px 10px;text-align:center;color:var(--ink-muted);font-size:12px">无匹配结果</div>`;
+    const content = html || `<div class="sidebar-empty">
+      ${q || counts[S.execFilter] ? t('noMatches') : t('noRuns')}
+      ${S.execFilter !== 'all' ? `<br><button class="pill-btn" data-focus-composer="${S.execFilter}">+ ${dispatchLabel(S.execFilter)}</button>` : ''}
+    </div>`;
     if (content !== S.sidebarHtml) {
       S.sidebarHtml = content;
       listEl.innerHTML = content;
@@ -2012,25 +2412,111 @@
   }
 
   /* ==================== RENDER MAIN STAGE ==================== */
+  function renderComposer() {
+    const run = S.activeRun;
+    const dispatchEngine = engineFor(preferredExecutor());
+    const replying = S.composerMode === 'reply' && Boolean(run);
+    const engine = replying ? run.executor : dispatchEngine;
+    const name = engineName(engine);
+    const steering = replying && isRunActive(run) && run.executor === 'codex';
+    const composer = $('composer');
+    composer.hidden = S.view !== 'monitor';
+    composer.dataset.engine = engine;
+
+    const dispatchMode = $('cmp-dispatch-mode');
+    dispatchMode.dataset.engine = dispatchEngine;
+    dispatchMode.textContent = isEnglish() ? `+ New to ${engineName(dispatchEngine)}` : `+ 新派给 ${engineName(dispatchEngine)}`;
+    dispatchMode.setAttribute('aria-pressed', String(!replying));
+    const replyMode = $('cmp-reply-mode');
+    replyMode.hidden = !run;
+    replyMode.dataset.engine = run?.executor || 'codex';
+    if (run) {
+      const runName = engineName(run.executor);
+      replyMode.textContent = isRunActive(run) && run.executor === 'codex'
+        ? (isEnglish() ? `↩ Steer running ${runName}` : `↩ 纠偏运行中 ${runName}`)
+        : (isEnglish() ? `↩ Continue this ${runName}` : `↩ 续跑此 ${runName}`);
+    }
+    replyMode.setAttribute('aria-pressed', String(replying));
+    $('cmp-options').hidden = replying;
+    $('cmp-strategy').hidden = dispatchEngine !== 'orchestrate';
+    $('btn-cmp-worktree').setAttribute('aria-pressed', String(S.composerWorktree));
+    $('btn-cmp-readonly').setAttribute('aria-pressed', String(S.composerReadonly));
+
+    const input = $('composer-input');
+    const send = $('btn-composer-send');
+    const loadingRun = !run && Boolean(S.activeRunId);
+    input.disabled = send.disabled = loadingRun;
+    if (loadingRun) input.placeholder = t('loadingRun');
+    else if (steering) input.placeholder = isEnglish() ? `Guide running ${name}…` : `给运行中的 ${name} 补充要求…`;
+    else if (replying) input.placeholder = isEnglish() ? `Continue this ${name} run…` : `在此 ${name} 记录中继续…`;
+    else input.placeholder = isEnglish() ? `Enter a task for ${name}…` : `输入 ${name} 任务，回车派单…`;
+    send.className = primaryClass(engine);
+    send.textContent = steering ? t('sendSteer') : replying
+      ? (isEnglish() ? `Continue ${name}` : `续跑 ${name}`)
+      : (isEnglish() ? dispatchLabel(engine) : engine === 'orchestrate' ? '发起三方' : `派给 ${name}`);
+    $('btn-composer-stop').hidden = !isRunActive(run);
+    $('btn-composer-stop').textContent = t('stopRun');
+  }
+
+  function renderExecutorContext(run) {
+    const engine = engineFor(preferredExecutor());
+    if (run.executor === engine) return '';
+    const name = engineName(engine);
+    const count = S.runs.filter((entry) => entry.executor === engine).length;
+    const replying = S.composerMode === 'reply';
+    const heading = isEnglish() ? `Dispatch engine: ${engineTitle(engine)}` : `当前派单引擎：${engineTitle(engine)}`;
+    const ready = replying
+      ? (isEnglish() ? 'Use the mode switch below to start a new dispatch.' : '下方派单框已就绪，切到新派单即可使用。')
+      : t('dispatchEnter');
+    const noHistory = isEnglish() ? `No ${name} history yet. ` : `尚无 ${name} 历史。`;
+    const recent = isEnglish() ? `View latest ${name} run (${count})` : `查看最近 ${name} 记录 (${count})`;
+    const back = isEnglish() ? `Continue this ${engineName(run.executor)}` : `切回续跑此 ${engineName(run.executor)}`;
+    return `<section id="exec-context-banner" class="exec-context" data-engine="${engine}">
+      <div class="exec-context-copy">
+        <div class="exec-context-heading">${engineIcon(engine)}${heading}</div>
+        <div class="exec-context-note">${count ? '' : noHistory}${ready}</div>
+      </div>
+      <div class="exec-context-actions">
+        ${count ? `<button class="pill-btn" data-jump-exec="${engine}">${recent}</button>` : ''}
+        <button class="pill-btn" data-focus-composer="${engine}">${t('focusComposer')}</button>
+        ${replying ? '' : `<button class="pill-btn" data-composer-mode="reply">${back}</button>`}
+      </div>
+    </section>`;
+  }
+
+  function renderWelcome() {
+    const engine = engineFor(preferredExecutor());
+    const descriptions = {
+      codex: ['实现功能、修复问题并运行测试。', 'Build features, fix bugs, and run tests.'],
+      claude: ['让 Claude Code 分析工作区、重构代码或执行审查。', 'Ask Claude Code to analyze, refactor, or review your workspace.'],
+      orchestrate: ['自动分配实现与审查，或选择双 Worktree 并行实现。', 'Route implementation and review automatically, or race two worktrees.'],
+    };
+    return `<section class="exec-welcome" data-engine="${engine}">
+      <span class="exec-avatar">${engineIcon(engine)}</span>
+      <h2>${engineTitle(engine)}</h2>
+      <p>${descriptions[engine][isEnglish() ? 1 : 0]}</p>
+      <p>${t('dispatchEnter')}</p>
+    </section>`;
+  }
+
+  function renderPrompt(run) {
+    const promptText = String(run.prompt || run.title || '');
+    const collapsible = promptText.length > 220 || (promptText.match(/\r\n?|\n/g)?.length || 0) > 4;
+    const expanded = S.expandedPrompts.has(run.runId);
+    return `<div class="agy-bubble${collapsible && !expanded ? ' is-collapsed' : ''}">${renderMarkdown(promptText)}</div>
+      ${collapsible ? `<button class="pill-btn prompt-toggle" aria-expanded="${expanded}" data-toggle-prompt="${esc(run.runId)}">${t(expanded ? 'collapsePrompt' : 'expandPrompt')}</button>` : ''}`;
+  }
+
   function renderMonitorView() {
     const inner = $('stage-inner');
-    const composer = $('composer');
     const run = S.activeRun;
 
     if (!run) {
-      composer.style.display = 'none';
-      inner.innerHTML = `
-        <div class="empty-state">
-          <div style="font-size:32px">✦</div>
-          <div style="font-size:15px;font-weight:700;color:var(--ink-primary)">${t('emptyTitle')}</div>
-          <div style="font-size:12.5px;max-width:340px">${t('emptySub')}</div>
-          <button class="btn-primary" id="empty-new-btn">+ 立即发起派单</button>
-        </div>
-      `;
+      inner.innerHTML = S.activeRunId ? `<div class="empty-state">${t('loadingRun')}</div>` : renderWelcome();
       return;
     }
 
-    const isActive = ['queued', 'connecting', 'running', 'waiting_user'].includes(run.status);
+    const isActive = isRunActive(run);
     const themeCls = run.executor === 'claude' ? 'theme-claude' : run.executor === 'orchestrate' ? 'theme-orchestrate' : '';
     const badgeCls =
       run.status === 'running'
@@ -2174,12 +2660,13 @@
     const cachePct = typeof tu.cacheHitRate === 'number' ? `${Math.round(tu.cacheHitRate * 100)}%` : '--';
     const healthWarn = run.sessionHealth?.level && run.sessionHealth.level !== 'ok';
 
-    const execDisplay = run.executor === 'claude' ? 'Claude' : run.executor === 'orchestrate' ? '三方编排' : 'Codex';
-    const codexSvg = `<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M22.28 9.82a5.98 5.98 0 0 0-.52-4.91 6.05 6.05 0 0 0-6.51-2.9A6.07 6.07 0 0 0 4.98 4.18a5.98 5.98 0 0 0-4 2.9 6.05 6.05 0 0 0 .74 7.1 5.98 5.98 0 0 0 .51 4.91 6.05 6.05 0 0 0 6.51 2.9A5.98 5.98 0 0 0 13.26 24a6.06 6.06 0 0 0 5.77-4.2 5.99 5.99 0 0 0 4-2.9 6.06 6.06 0 0 0-.75-7.08zm-9.02 12.61a4.48 4.48 0 0 1-2.88-1.04l.14-.08 4.78-2.76a.79.79 0 0 0 .39-.68v-6.74l2.02 1.17a.07.07 0 0 1 .04.05v5.58a4.5 4.5 0 0 1-4.49 4.5zM3.6 18.3a4.47 4.47 0 0 1-.53-3.01l.14.09 4.78 2.76a.77.77 0 0 0 .78 0l5.84-3.37v2.33a.08.08 0 0 1-.03.06L9.74 19.95a4.5 4.5 0 0 1-6.14-1.65zM2.34 7.9a4.49 4.49 0 0 1 2.37-1.97V11.6a.77.77 0 0 0 .39.68l5.81 3.35-2.02 1.17a.08.08 0 0 1-.07 0l-4.84-2.79A4.5 4.5 0 0 1 2.34 7.9zm16.6 3.86-5.84-3.37 2.02-1.16a.08.08 0 0 1 .07 0l4.83 2.79a4.49 4.49 0 0 1-.68 8.1v-5.68a.79.79 0 0 0-.4-.68zm2.01-3.02-.14-.09-4.77-2.78a.78.78 0 0 0-.79 0L9.41 9.23V6.9a.07.07 0 0 1 .03-.06l4.83-2.79a4.5 4.5 0 0 1 6.68 4.66zM8.31 12.86l-2.02-1.16a.08.08 0 0 1-.04-.06V6.07a4.5 4.5 0 0 1 7.38-3.45l-.14.08-4.78 2.76a.79.79 0 0 0-.39.68zm1.1-2.37 2.6-1.5 2.6 1.5v3l-2.6 1.5-2.6-1.5z"/></svg>`;
+    const execDisplay = engineTitle(run.executor);
     const agySvg = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><g clip-path="url(#agy-arch-clip)"><rect x="0" y="0" width="24" height="24" fill="url(#agy-base-grad)"/><rect x="0" y="0" width="24" height="24" fill="url(#agy-yellow)"/><rect x="0" y="0" width="24" height="24" fill="url(#agy-blue)"/><rect x="0" y="0" width="24" height="24" fill="url(#agy-red)"/></g></svg>`;
-    const execIconHtml = run.executor === 'claude' ? '◈' : run.executor === 'orchestrate' ? '⚡' : codexSvg;
+    const execIconHtml = engineIcon(run.executor);
+    const prompt = renderPrompt(run);
 
     inner.innerHTML = `
+      ${renderExecutorContext(run)}
       <!-- Narrow Compact Dispatch Strip -->
       <button type="button" class="narrow-dispatch-bar" id="narrow-strip" aria-expanded="${S.narrowOpen}" aria-controls="narrow-drawer">
         <span class="narrow-dispatch-title">
@@ -2191,7 +2678,7 @@
       ${S.narrowOpen ? `<div class="narrow-drawer meta-strip" id="narrow-drawer">
         ${S.runs.length > 1 ? `<div class="narrow-run-list">${S.runs.map((entry) => `<button type="button" class="pill-btn" data-run-id="${esc(entry.runId)}"
           aria-pressed="${entry.runId === run.runId}">${esc(entry.title)}</button>`).join('')}</div>` : ''}
-        <pre>${esc(run.prompt || run.title)}</pre>
+        ${prompt}
       </div>` : ''}
 
       <!-- Wide Right-Aligned Dispatch Bubble -->
@@ -2202,7 +2689,7 @@
           <span style="font-weight:600;color:var(--ink-primary)">Antigravity</span>
           <span class="agy-mini-badge">${agySvg}</span>
         </div>
-        <div class="agy-bubble">${esc(run.prompt || run.title)}</div>
+        ${prompt}
       </div>
 
       <!-- Executor Header -->
@@ -2286,18 +2773,11 @@
       }
     `;
 
-    // Update bottom composer
-    composer.style.display = 'flex';
-    $('composer-input').placeholder = isActive ? t('steerPlaceholder') : t('continuePlaceholder');
-    const sendBtn = $('btn-composer-send');
-    sendBtn.textContent = isActive ? t('sendSteer') : t('sendContinue');
-    sendBtn.className = `btn-primary ${run.executor === 'claude' ? 'claude' : run.executor === 'orchestrate' ? 'orch' : ''}`;
-    $('btn-composer-stop').style.display = isActive ? 'inline-flex' : 'none';
-    $('btn-composer-stop').textContent = t('stopRun');
-
     restoreStageControls(run.runId);
 
-    if (S.settings.autoFollow && isActive && !S.narrowOpen && !S.editingLineKey && !run.pendingInteractions?.length && !S.expandedCmds.size) {
+    if (S.settings.autoFollow && isActive && !S.narrowOpen && !S.editingLineKey &&
+        !run.pendingInteractions?.length && !S.expandedCmds.size && !S.expandedPrompts.has(run.runId) &&
+        run.executor === engineFor(preferredExecutor())) {
       const sc = $('stage-scroll');
       sc.scrollTop = sc.scrollHeight;
     }
@@ -2305,7 +2785,6 @@
 
   /* ==================== RENDER ANALYTICS VIEW ==================== */
   async function renderAnalyticsView() {
-    $('composer').style.display = 'none';
     const res = await bridge.callTool('ac_app_action', { action: 'telemetry', days: 7 });
     const tel = res?.telemetry || { totalCalls: 0, successRate: 1, avgDurationMs: 0, totalTokens: 0, daily: [], modelMatrix: [] };
     if (S.view !== 'analytics') return;
@@ -2365,7 +2844,6 @@
 
   /* ==================== RENDER LIVE PTY TERMINAL SUMMARY VIEW ==================== */
   async function renderTerminalView() {
-    $('composer').style.display = 'none';
     let panes = [];
     try {
       const boot = await bridge.callTool('ac_pty_bootstrap', { cwd: S.cwd });
@@ -2415,6 +2893,8 @@
   let quotaInFlight = null;
   let modelsInFlight = null;
   let settingsRevision = 0;
+  let pendingSettingsPatch = null;
+  let settingsWrite = null;
   let pointerInControls = false;
   const runningActions = new Set();
   const confirmations = new Map();
@@ -2450,15 +2930,18 @@
         if (!snap.unchanged) {
           if (snap.seq) S.seq = snap.seq;
           if (snap.cwd) S.cwd = snap.cwd;
-          if (snap.settings && revision === settingsRevision && !runningActions.has('settings')) {
+          if (snap.settings && revision === settingsRevision && !settingsWrite) {
+            const oldLang = S.settings.lang;
             S.settings = { ...S.settings, ...snap.settings };
             applyTheme();
-            applyI18n();
+            if (oldLang !== S.settings.lang) applyI18n();
           }
           S.groups = snap.groups || [];
           S.runs = snap.runs || [];
           S.activeRun = snap.activeRun || null;
           S.activeRunId = S.activeRun?.runId || '';
+          if (!S.activeRun) S.composerMode = 'dispatch';
+          else if (requestedRun !== S.activeRunId) setComposerModeForExecutor(preferredExecutor());
         }
         renderTopBar();
       } while (pollQueued);
@@ -2471,6 +2954,7 @@
   }
 
   function redrawSnapshot(force = false) {
+    renderComposer();
     if (!force && pointerInControls) return;
     renderSidebar();
     if (S.view !== 'monitor') return;
@@ -2480,7 +2964,8 @@
       if (bar && S.activeRun) bar.style.width = `${S.activeRun.estimatedProgress || 5}%`;
       return;
     }
-    const sig = JSON.stringify([S.seq, S.activeRunId, S.activeRun?.estimatedProgress, S.cardTab, S.collapsedCard, S.narrowOpen, S.editingLineKey]);
+    const sig = JSON.stringify([S.seq, S.activeRunId, S.activeRun?.estimatedProgress, preferredExecutor(),
+      S.composerMode, S.settings.lang, S.cardTab, S.collapsedCard, S.narrowOpen, S.editingLineKey, S.expandedPrompts.has(S.activeRunId)]);
     if (force || sig !== S.lastRenderSig) {
       S.lastRenderSig = sig;
       renderMonitorView();
@@ -2496,9 +2981,8 @@
     quotaInFlight = bridge.callTool('ac_app_quota', { cwd: S.cwd, force }).then((quota) => {
       S.quota = quota;
       if (quota.codexConfig) S.codexConfig = quota.codexConfig;
-      renderQuota();
       renderTopBar();
-      if (!quota.available && !quota.customProvider && quota.error) throw new Error(quota.error);
+      if (preferredExecutor() !== 'claude' && !quota.available && !quota.customProvider && quota.error) throw new Error(quota.error);
       return quota;
     }).finally(() => { quotaInFlight = null; });
     return quotaInFlight;
@@ -2530,32 +3014,58 @@
     }
   }
 
-  async function saveSettingsPatch(button, patch, success, optimistic = false) {
-    return runAction('settings', button, '保存设置', async () => {
-      const previous = S.settings;
-      settingsRevision++;
-      if (optimistic) {
-        S.settings = { ...S.settings, ...patch };
-        renderTopBar();
-        showToast(success);
-      }
+  function renderSettings() {
+    applyTheme();
+    applyI18n();
+    renderTopBar();
+    redrawSnapshot(true);
+  }
+
+  async function flushSettingsQueue(committed) {
+    while (pendingSettingsPatch) {
+      const patch = pendingSettingsPatch;
+      pendingSettingsPatch = null;
       try {
         const res = await bridge.callTool('ac_app_settings', { patch });
         if (!res.settings) throw new Error('服务端未返回设置');
-        S.settings = { ...S.settings, ...res.settings };
-        if (button.id === 'save-settings') $('modal-settings').classList.remove('open');
-        return optimistic ? '' : success;
+        committed = { ...committed, ...res.settings };
       } catch (err) {
-        S.settings = previous;
-        throw err;
-      } finally {
-        settingsRevision++;
-        applyTheme();
-        applyI18n();
-        renderTopBar();
-        if ('lang' in patch && S.view === 'monitor') redrawSnapshot(true);
+        if (pendingSettingsPatch) {
+          pendingSettingsPatch = { ...patch, ...pendingSettingsPatch };
+          continue;
+        }
+        const executorChanged = committed.preferredExecutor !== S.settings.preferredExecutor;
+        S.settings = committed;
+        if (executorChanged) setComposerModeForExecutor(preferredExecutor());
+        renderSettings();
+        showToast(`保存设置失败：${err?.message || String(err)}`, true);
+        return false;
       }
+    }
+    S.settings = committed;
+    renderSettings();
+    return true;
+  }
+
+  async function saveSettingsPatch(button, patch, success) {
+    const previous = S.settings;
+    settingsRevision++;
+    S.settings = { ...S.settings, ...patch };
+    pendingSettingsPatch = { ...pendingSettingsPatch, ...patch };
+    renderSettings();
+    settingsWrite ||= flushSettingsQueue(previous).finally(() => {
+      settingsRevision++;
+      settingsWrite = null;
     });
+    const savingModal = button?.id === 'save-settings';
+    if (savingModal) button.setAttribute('aria-busy', 'true');
+    const revision = settingsRevision;
+    const saved = await settingsWrite;
+    if (savingModal) {
+      button.removeAttribute('aria-busy');
+      if (saved) $('modal-settings').classList.remove('open');
+    }
+    if (saved && success && (savingModal || revision + 1 === settingsRevision)) showToast(success);
   }
 
   function fillModelOptions() {
@@ -2590,9 +3100,28 @@
   function openDispatchModal() {
     closePopovers();
     if ($('modal-dispatch').classList.contains('open')) return;
+    S.qdExecutor = preferredExecutor();
+    S.qdStrategy = 'auto';
+    $('qd-strategy').value = S.qdStrategy;
     $('qd-prompt').value = '';
     $('modal-dispatch').classList.add('open');
+    renderDispatchModal();
     $('qd-prompt').focus();
+  }
+
+  function renderDispatchModal() {
+    const engine = engineFor(S.qdExecutor);
+    const buttons = EXECUTORS.map((entry) => `<button type="button" class="seg-btn" data-exec="${preferenceFor(entry)}">
+      ${engineIcon(entry)}${engineName(entry)}</button>`).join('');
+    if (buttons !== S.qdButtons) {
+      S.qdButtons = buttons;
+      $('qd-exec-seg').innerHTML = buttons;
+    }
+    toggleExecutorButtons('qd-exec-seg', S.qdExecutor);
+    $('qd-title').textContent = dispatchLabel(engine);
+    $('submit-dispatch').className = primaryClass(engine);
+    $('submit-dispatch').textContent = dispatchLabel(engine);
+    $('qd-strategy').hidden = engine !== 'orchestrate';
   }
 
   let popoverAnchor = null;
@@ -2624,7 +3153,9 @@
   }
 
   function setConfirmation(button, label) {
-    if (!button.dataset.originalLabel) button.dataset.originalLabel = button.textContent;
+    if (!button.dataset.originalLabel) {
+      button.dataset.originalLabel = button.dataset.delRun ? '✕' : button.textContent;
+    }
     button.textContent = label || button.dataset.originalLabel;
     button.classList.toggle('is-confirming', Boolean(label));
   }
@@ -2641,7 +3172,7 @@
       label,
       timer: setTimeout(() => {
         confirmations.delete(key);
-        for (const current of $('stage-inner').querySelectorAll('[data-confirm-key]')) {
+        for (const current of $('app-shell').querySelectorAll('[data-confirm-key]')) {
           if (current.dataset.confirmKey === key) setConfirmation(current, '');
         }
       }, 3500),
@@ -2649,6 +3180,18 @@
     button.dataset.confirmKey = key;
     setConfirmation(button, label);
     return false;
+  }
+
+  function deleteRunById(button, runId, confirmLabel = '确认？') {
+    if (!runId) return;
+    const key = `${runId}:delete_run`;
+    if (runningActions.has(key) || !confirmClick(button, key, confirmLabel)) return;
+    return runAction(key, button, '删除记录', async () => {
+      await bridge.callTool('ac_app_action', { action: 'delete_run', runId });
+      if (S.activeRunId === runId) selectRun('', false, false);
+      refreshSnapshot();
+      return '已删除记录';
+    });
   }
 
   function restoreStageControls(runId) {
@@ -2675,9 +3218,15 @@
       commentDraft = '';
       S.narrowOpen = keepDrawer;
     }
+    if (runId && S.collapsedGroups.size) {
+      const ownerGroup = (S.groups || []).find((g) => (g.runs || []).some((r) => r.runId === runId));
+      if (ownerGroup) S.collapsedGroups.delete(String(ownerGroup.cwd || ownerGroup.projectName || ''));
+    }
+    S.composerMode = runId ? 'reply' : 'dispatch';
     S.view = 'monitor';
     S.lastRenderSig = '';
     renderTopBar();
+    redrawSnapshot(true);
     if (refresh) refreshSnapshot();
   }
 
@@ -2698,6 +3247,7 @@
     closePopovers();
     S.view = view;
     renderTopBar();
+    renderComposer();
     if (view === 'monitor') return redrawSnapshot(true);
     $('stage-inner').textContent = '加载中…';
     if (view === 'analytics') runAction('analytics', button, '读取统计', renderAnalyticsView);
@@ -2706,8 +3256,23 @@
 
   function submitComposer(button) {
     const input = $('composer-input');
+    if (input.disabled || S.view !== 'monitor') return;
     const text = input.value.trim();
     if (!text) return showToast('请先输入要发送的内容', true);
+    if (S.composerMode === 'dispatch') {
+      return runAction('dispatch', button, '派单', async () => {
+        const executor = preferredExecutor();
+        const res = await bridge.callTool('ac_app_action', {
+          action: 'dispatch_quick', cwd: S.cwd, text, executor,
+          worktree: S.composerWorktree,
+          sandbox: S.composerReadonly ? 'read-only' : S.settings.defaultSandbox,
+          strategy: executor === 'auto' ? S.composerStrategy : '',
+        });
+        if (input.value.trim() === text) input.value = '';
+        selectRun(res.runId);
+        return '派单已启动';
+      });
+    }
     return runCommand(button, '发送回复', { action: 'steer', text },
       (res) => res.mode === 'steered' ? '中途纠偏已注入 Codex' : '已发起续跑',
       (res, runId) => {
@@ -2716,10 +3281,57 @@
       });
   }
 
+  function focusComposer(pulse = false) {
+    const composer = $('composer');
+    if (composer.hidden) return;
+    if (pulse) {
+      composer.classList.remove('composer-pulse');
+      void composer.offsetWidth;
+      composer.classList.add('composer-pulse');
+    }
+    $('composer-input').focus({ preventScroll: true });
+  }
+
+  function setComposerModeForExecutor(executor) {
+    const run = S.activeRun;
+    S.composerMode = !S.activeRunId || (run && run.executor !== engineFor(executor) && !isRunActive(run))
+      ? 'dispatch' : 'reply';
+  }
+
+  function switchExecutor(executor, forceDispatch = false) {
+    setComposerModeForExecutor(executor);
+    if (forceDispatch) S.composerMode = 'dispatch';
+    const label = engineTitle(engineFor(executor));
+    const save = saveSettingsPatch(null, { preferredExecutor: executor }, isEnglish() ? `Switched to ${label}` : `已切换到 ${label}`);
+    if ($('exec-context-banner')) $('stage-scroll').scrollTo({ top: 0, behavior: 'instant' });
+    if (S.composerMode === 'dispatch') focusComposer(true);
+    return save;
+  }
+
+  function chooseComposerMode(mode) {
+    S.composerMode = S.activeRun ? mode : 'dispatch';
+    redrawSnapshot(true);
+    focusComposer(mode === 'dispatch');
+  }
+
+  function focusDispatchEngine(engine) {
+    if (S.view !== 'monitor') chooseView(null, 'monitor');
+    const executor = preferenceFor(engine);
+    if (executor !== preferredExecutor()) return switchExecutor(executor, true);
+    chooseComposerMode('dispatch');
+  }
+
   function stageClick(e) {
     const button = e.target.closest('button');
     if (!button) return;
-    if (button.id === 'empty-new-btn') return openDispatchModal();
+    const data = button.dataset;
+    if (data.focusComposer) return focusDispatchEngine(data.focusComposer);
+    if (data.composerMode) return chooseComposerMode(data.composerMode);
+    if (data.jumpExec) {
+      const recent = S.runs.find((entry) => entry.executor === data.jumpExec);
+      if (recent) selectRun(recent.runId);
+      return;
+    }
     if (button.id === 'ch-calls' || button.id === 'ch-tokens') {
       S.chartMetric = button.id === 'ch-tokens' ? 'tokens' : 'calls';
       return runAction('analytics', button, '读取统计', renderAnalyticsView);
@@ -2737,11 +3349,13 @@
     });
     const run = S.activeRun;
     if (!run || run.runId !== S.activeRunId) return;
-    const data = button.dataset;
     if (data.runId) return selectRun(data.runId, true);
     if (button.id === 'narrow-strip') S.narrowOpen = !S.narrowOpen;
     else if (button.id === 'btn-collapse-card') S.collapsedCard = !S.collapsedCard;
     else if (data.ctab) S.cardTab = data.ctab;
+    else if (data.togglePrompt) {
+      if (!S.expandedPrompts.delete(data.togglePrompt)) S.expandedPrompts.add(data.togglePrompt);
+    }
     else if (data.toggleCmd) {
       if (!S.expandedCmds.delete(data.toggleCmd)) S.expandedCmds.add(data.toggleCmd);
     } else if (data.cmtFile || button.id === 'inline-cmt-cancel') {
@@ -2869,6 +3483,22 @@
     if (e.target.dataset.qInput) answerDrafts.set(`${S.activeRunId}:${e.target.dataset.qInput}`, e.target.value);
   });
   $('sidebar-list').addEventListener('click', (e) => {
+    const groupBtn = e.target.closest('[data-toggle-group]');
+    if (groupBtn) {
+      const key = groupBtn.dataset.toggleGroup;
+      if (!S.collapsedGroups.delete(key)) S.collapsedGroups.add(key);
+      renderSidebar();
+      const restored = Array.from($('sidebar-list').querySelectorAll('[data-toggle-group]')).find((b) => b.dataset.toggleGroup === key);
+      restored?.focus({ preventScroll: true });
+      return;
+    }
+    const delBtn = e.target.closest('[data-del-run]');
+    if (delBtn) {
+      e.stopPropagation();
+      return deleteRunById(delBtn, delBtn.dataset.delRun, isEnglish() ? 'Sure?' : '确认？');
+    }
+    const focusBtn = e.target.closest('[data-focus-composer]');
+    if (focusBtn) return focusDispatchEngine(focusBtn.dataset.focusComposer);
     const run = e.target.closest('[data-run-id]');
     if (run) selectRun(run.dataset.runId);
   });
@@ -2876,18 +3506,21 @@
     if (e.target.closest('#stage-inner, #sidebar-list')) return;
     const button = e.target.closest('button');
     if (!button) return;
-    if (button.dataset.exec) {
-      const label = { codex: 'Codex', claude: 'Claude', auto: '三方' }[button.dataset.exec];
-      return saveSettingsPatch(button, { preferredExecutor: button.dataset.exec }, `已切换到 ${label}`, true);
+    if (button.dataset.exec) return switchExecutor(button.dataset.exec);
+    if (button.dataset.execFilter) {
+      S.execFilter = button.dataset.execFilter;
+      renderSidebar();
+      return;
     }
+    if (button.dataset.composerMode) return chooseComposerMode(button.dataset.composerMode);
     if (button.dataset.view) return chooseView(button, button.dataset.view);
 
     switch (button.id) {
       case 'btn-fast': {
         const next = S.settings.codexSpeed === 'fast' ? 'standard' : 'fast';
-        return saveSettingsPatch(button, { codexSpeed: next }, next === 'fast' ? 'Codex Fast 已开启' : 'Codex 已切回标准速度', true);
+        return saveSettingsPatch(button, { codexSpeed: next }, next === 'fast' ? 'Codex Fast 已开启' : 'Codex 已切回标准速度');
       }
-      case 'btn-fast-inherit': return saveSettingsPatch(button, { codexSpeed: 'inherit' }, 'Codex 速度已恢复随配置', true);
+      case 'btn-fast-inherit': return saveSettingsPatch(button, { codexSpeed: 'inherit' }, 'Codex 速度已恢复随配置');
       case 'btn-quota':
         if (togglePopover('pop-quota', button)) refreshQuota(button, false);
         return;
@@ -2905,9 +3538,20 @@
       }
       case 'btn-model-cfg': return openSettingsModal(button);
       case 'btn-new-dispatch': return openDispatchModal();
+      case 'btn-cmp-worktree':
+        S.composerWorktree = !S.composerWorktree;
+        renderComposer();
+        return;
+      case 'btn-cmp-readonly':
+        S.composerReadonly = !S.composerReadonly;
+        renderComposer();
+        return;
       case 'btn-composer-send': return submitComposer(button);
       case 'btn-composer-stop': return runCommand(button, '停止任务', { action: 'cancel' }, '已发送中止指令');
     }
+  });
+  $('cmp-strategy').addEventListener('change', (e) => {
+    S.composerStrategy = e.target.value || 'auto';
   });
 
   $('pop-quota').addEventListener('click', (e) => {
@@ -2960,12 +3604,19 @@
   $('modal-dispatch').addEventListener('click', (e) => {
     const button = e.target.closest('button');
     if (button?.matches('#close-dispatch, #cancel-dispatch')) $('modal-dispatch').classList.remove('open');
+    if (button?.dataset.exec) {
+      S.qdExecutor = button.dataset.exec;
+      renderDispatchModal();
+      return;
+    }
     if (button?.id !== 'submit-dispatch') return;
     runAction('dispatch', button, '派单', async () => {
       const text = $('qd-prompt').value.trim();
       if (!text) throw new Error('请先输入派单提示词');
       const res = await bridge.callTool('ac_app_action', {
         action: 'dispatch_quick', cwd: S.cwd, text,
+        executor: S.qdExecutor || preferredExecutor(),
+        strategy: (S.qdExecutor || preferredExecutor()) === 'auto' ? S.qdStrategy : '',
         worktree: $('qd-worktree').checked,
         sandbox: $('qd-readonly').checked ? 'read-only' : S.settings.defaultSandbox,
       });
@@ -2973,6 +3624,9 @@
       selectRun(res.runId);
       return '派单已启动';
     });
+  });
+  $('qd-strategy').addEventListener('change', (e) => {
+    S.qdStrategy = e.target.value || 'auto';
   });
 
   $('composer-input').addEventListener('keydown', (e) => {

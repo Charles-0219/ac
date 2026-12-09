@@ -125,29 +125,67 @@ export function parseCodexJsonl(stdout) {
 export function parseClaudeJsonOutput(stdout) {
   const trimmed = String(stdout || '').trim();
   if (!trimmed) return { sessionId: '', finalText: '' };
+  const extractUsage = (obj) => {
+    const u = obj?.usage && typeof obj.usage === 'object' ? obj.usage : null;
+    const modelUsage = obj?.modelUsage && typeof obj.modelUsage === 'object' ? obj.modelUsage : null;
+    const modelKeys = modelUsage ? Object.keys(modelUsage).filter(Boolean) : [];
+    const model = String(obj?.model || modelKeys[0] || '');
+    const contextWindow = Number(modelUsage?.[model]?.contextWindow || 0);
+    if (!u && !modelUsage) return { model, tokenUsage: null };
+    const inputTokens = Number(u?.input_tokens || 0);
+    const cacheRead = Number(u?.cache_read_input_tokens || 0);
+    const cacheCreate = Number(u?.cache_creation_input_tokens || 0);
+    const outputTokens = Number(u?.output_tokens || 0);
+    const totalInput = inputTokens + cacheRead + cacheCreate;
+    const totalTokens = totalInput + outputTokens;
+    return {
+      model,
+      tokenUsage: totalTokens > 0
+        ? {
+            modelContextWindow: contextWindow || 200000,
+            inputTokens: totalInput,
+            lastInputTokens: totalInput,
+            cachedInputTokens: cacheRead,
+            outputTokens,
+            totalTokens,
+            cacheHitRate: totalInput > 0 ? Number((cacheRead / totalInput).toFixed(3)) : null,
+          }
+        : null,
+    };
+  };
   try {
     const obj = JSON.parse(trimmed);
+    const { model, tokenUsage } = extractUsage(obj);
     return {
       sessionId: String(obj.session_id || obj.sessionId || ''),
       finalText: String(obj.result || obj.text || obj.content || ''),
       costUsd: typeof obj.total_cost_usd === 'number' ? obj.total_cost_usd : undefined,
+      model,
+      tokenUsage,
       isError: Boolean(obj.is_error),
     };
   } catch {
     // Try JSONL fallback
     let sessionId = '';
     let finalText = '';
+    let costUsd;
+    let model = '';
+    let tokenUsage = null;
     for (const line of trimmed.split(/\r?\n/)) {
       if (!line.trim().startsWith('{')) continue;
       try {
         const ev = JSON.parse(line);
         if (ev.session_id) sessionId = String(ev.session_id);
         if (ev.result) finalText = String(ev.result);
+        if (typeof ev.total_cost_usd === 'number') costUsd = ev.total_cost_usd;
+        const parsed = extractUsage(ev);
+        if (parsed.model) model = parsed.model;
+        if (parsed.tokenUsage) tokenUsage = parsed.tokenUsage;
       } catch {
         // ignore
       }
     }
-    return { sessionId, finalText: finalText || trimmed };
+    return { sessionId, finalText: finalText || trimmed, costUsd, model, tokenUsage };
   }
 }
 
@@ -332,7 +370,8 @@ export async function runClaudeHeadless({
 
   const args = ['-p', '--output-format', 'json'];
   if (role === 'reviewer') {
-    args.push('--permission-mode', 'plan');
+    args.push('--permission-mode', 'dontAsk');
+    args.push('--allowedTools', 'Read,Glob,Grep');
     args.push('--disallowedTools', 'Edit,Write,NotebookEdit');
   } else {
     args.push('--permission-mode', permissionMode || 'acceptEdits');
@@ -365,6 +404,8 @@ export async function runClaudeHeadless({
     sessionId: parsed.sessionId,
     output: parsed.finalText || res.stdout.trim(),
     costUsd: parsed.costUsd,
+    model: parsed.model || model || '',
+    tokenUsage: parsed.tokenUsage || null,
     stderr: res.stderr.trim(),
   };
 }

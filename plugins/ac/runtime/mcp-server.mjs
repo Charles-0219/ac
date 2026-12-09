@@ -625,6 +625,7 @@ const TOOLS = [
         executor: { type: 'string' },
         sandbox: { type: 'string' },
         worktree: { type: 'boolean' },
+        strategy: { type: 'string' },
         days: { type: 'integer' },
       },
     },
@@ -866,7 +867,8 @@ async function executeTool(name, args = {}) {
       out.sessionHealth?.level && out.sessionHealth.level !== 'ok'
         ? `\n\n> **Session Health (${out.sessionHealth.level})**: ${out.sessionHealth.reasons.join('；')}`
         : '';
-    const resumeNote = out.threadId ? `\n\n---\nRun ID: \`${out.runId}\` | Resume: \`codex resume ${out.threadId}\`` : `\n\n---\nRun ID: \`${out.runId}\``;
+    const resumeCmd = out.run?.executor === 'claude' ? `claude --resume ${out.threadId}` : `codex resume ${out.threadId}`;
+    const resumeNote = out.threadId ? `\n\n---\nRun ID: \`${out.runId}\` | Resume: \`${resumeCmd}\`` : `\n\n---\nRun ID: \`${out.runId}\``;
     return textResult(`${out.output || out.error || '(no output)'}${filesNote}${healthNote}${resumeNote}`, out, !out.ok);
   }
 
@@ -1354,10 +1356,13 @@ async function executeTool(name, args = {}) {
         return textResult('ok', res, !res.ok);
       }
       if (act === 'dispatch_quick') {
+        const prompt = typeof args.text === 'string' ? args.text.trim() : '';
+        if (!prompt) return textResult('Prompt text cannot be empty.', { ok: false, error: 'Prompt text cannot be empty.' }, true);
         const res = await controller.dispatch({
           cwd: args.cwd || cwd,
-          prompt: args.text || '',
+          prompt,
           executor: args.executor || '',
+          strategy: args.strategy || '',
           sandbox: args.sandbox || '',
           worktree: Boolean(args.worktree),
           background: true,

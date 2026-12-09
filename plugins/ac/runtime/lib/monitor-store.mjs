@@ -813,7 +813,10 @@ export class MonitorStore {
     );
   }
 
-  completeRun(runId, { status = 'completed', output = '', error = null, diffText = '', sessionId = '', orchestration = null } = {}) {
+  completeRun(
+    runId,
+    { status = 'completed', output = '', error = null, diffText = '', sessionId = '', orchestration = null, model = '', tokenUsage = null, costUsd = undefined } = {},
+  ) {
     const run = this.updateRun(
       runId,
       (r) => {
@@ -822,6 +825,16 @@ export class MonitorStore {
         r.endedAt = nowIso();
         r.pendingInteractions = [];
         if (sessionId && !r.threadId) r.threadId = sessionId;
+        if (model && !r.model) r.model = String(model);
+        if (typeof costUsd === 'number' && Number.isFinite(costUsd)) r.costUsd = Number(costUsd.toFixed(6));
+        if (tokenUsage && typeof tokenUsage === 'object') {
+          r.tokenUsage = {
+            ...(r.tokenUsage || {}),
+            ...tokenUsage,
+            compactions: r.tokenUsage?.compactions || 0,
+          };
+          r.sessionHealth = evaluateSessionHealth(r);
+        }
         if (output) {
           r.finalOutput = output;
           r.streamText = output;
@@ -859,6 +872,7 @@ export class MonitorStore {
         totalTokens: run.tokenUsage?.totalTokens || 0,
         cachedTokens: run.tokenUsage?.cachedInputTokens || 0,
         cacheHitRate: run.tokenUsage?.cacheHitRate ?? null,
+        costUsd: typeof run.costUsd === 'number' ? run.costUsd : 0,
         commands: (run.steps || []).filter((s) => s.type === 'command').length,
         filesChanged: (run.diffFiles || []).length,
       };
@@ -941,6 +955,54 @@ export class MonitorStore {
         .sort((a, b) => b.calls - a.calls)
         .slice(0, 12),
     };
+  }
+
+  getExecutorUsageSummary(executor, { days = 7 } = {}) {
+    const now = Date.now();
+    const todayKey = new Date(now).toISOString().slice(0, 10);
+    const cutoff = now - days * 86_400_000;
+    const today = { calls: 0, tokens: 0, costUsd: 0 };
+    const week = { calls: 0, tokens: 0, costUsd: 0 };
+    let latestModel = '';
+    const seen = new Set();
+
+    const record = (ts, tokens, costUsd, model, runId) => {
+      if (runId && seen.has(runId)) return;
+      if (runId) seen.add(runId);
+      const t = Date.parse(ts || '');
+      if (!Number.isFinite(t) || t < cutoff) return;
+      week.calls += 1;
+      week.tokens += Number(tokens || 0);
+      week.costUsd += Number(costUsd || 0);
+      if (String(ts || '').slice(0, 10) === todayKey) {
+        today.calls += 1;
+        today.tokens += Number(tokens || 0);
+        today.costUsd += Number(costUsd || 0);
+      }
+      if (model && model !== 'default') latestModel = String(model);
+    };
+
+    try {
+      if (fs.existsSync(this.telemetryPath)) {
+        const lines = fs.readFileSync(this.telemetryPath, 'utf8').split(/\r?\n/).filter(Boolean);
+        for (const l of lines.slice(-2000)) {
+          try {
+            const obj = JSON.parse(l);
+            if (obj.executor !== executor) continue;
+            record(obj.ts, obj.totalTokens, obj.costUsd, obj.model, obj.runId);
+          } catch {}
+        }
+      }
+    } catch {}
+
+    for (const r of this.runs.values()) {
+      if (r.executor !== executor) continue;
+      record(r.endedAt || r.startedAt, r.tokenUsage?.totalTokens, r.costUsd, r.model, r.runId);
+    }
+
+    today.costUsd = Number(today.costUsd.toFixed(4));
+    week.costUsd = Number(week.costUsd.toFixed(4));
+    return { today, week, latestModel };
   }
 
   getMedianDurationMs(executor, effort = 'medium') {

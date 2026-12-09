@@ -26,6 +26,7 @@ import {
   MonitorStore,
   parseUnifiedDiffFiles,
 } from '../plugins/ac/runtime/lib/monitor-store.mjs';
+import { parseClaudeJsonOutput } from '../plugins/ac/runtime/lib/runners.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -439,11 +440,14 @@ test('MCP Server stdio handshake exposes AC Monitor + AC Terminal + v0.3.0 tools
     const noThread = await call(9, 'ac_app_action', { action: 'window_action', runId: run.runId, windowAction: 'compact' });
     assert.equal(noThread.isError, true);
     assert.match(noThread.structuredContent.error, /压缩上下文.*Codex 线程/);
-    const deleted = await call(10, 'ac_app_action', { action: 'delete_run', runId: run.runId });
+    const emptyDispatch = await call(10, 'ac_app_action', { action: 'dispatch_quick', text: '   ' });
+    assert.equal(emptyDispatch.isError, true);
+    assert.match(emptyDispatch.structuredContent.error, /Prompt text cannot be empty/);
+    const deleted = await call(11, 'ac_app_action', { action: 'delete_run', runId: run.runId });
     assert.equal(deleted.structuredContent.deleted, run.runId);
-    const afterDelete = await call(11, 'ac_app_snapshot');
+    const afterDelete = await call(12, 'ac_app_snapshot');
     assert.equal(afterDelete.structuredContent.runs.length, 0);
-    const missing = await call(12, 'ac_app_action', { action: 'save_handoff', runId: run.runId, text });
+    const missing = await call(13, 'ac_app_action', { action: 'save_handoff', runId: run.runId, text });
     assert.equal(missing.isError, true);
   } finally {
     proc.kill('SIGTERM');
@@ -682,4 +686,159 @@ test('Review comments stay open after a failed rework and resolve only after sub
   assert.equal((await controller.reworkFromReviewComments(runId)).ok, true);
   assert.equal(comment.resolved, true);
   assert.equal(concurrent.resolved, false);
+});
+
+test('dispatch_quick propagates explicit executor/strategy and keeps non-Codex runs clean of Codex effort/speed', async (t) => {
+  const dataDir = tempFixture(t);
+  const cwd = tempFixture(t);
+  const binDir = tempFixture(t);
+  const mockBin = path.join(binDir, 'mock-cli');
+  fs.writeFileSync(
+    mockBin,
+    `#!/usr/bin/env node
+console.log(JSON.stringify({ type: 'result', session_id: 'mock-claude-1', result: 'Mock ok' }));
+`,
+    { mode: 0o755 },
+  );
+  const prevClaude = process.env.AC_CLAUDE_BIN;
+  const prevCodex = process.env.AC_CODEX_BIN;
+  process.env.AC_CLAUDE_BIN = mockBin;
+  process.env.AC_CODEX_BIN = mockBin;
+  t.after(() => {
+    if (prevClaude === undefined) delete process.env.AC_CLAUDE_BIN;
+    else process.env.AC_CLAUDE_BIN = prevClaude;
+    if (prevCodex === undefined) delete process.env.AC_CODEX_BIN;
+    else process.env.AC_CODEX_BIN = prevCodex;
+  });
+
+  const store = new MonitorStore(dataDir);
+  store.updateSettings({ preferredExecutor: 'codex', codexEffort: 'high', codexSpeed: 'fast' });
+  const controller = new DispatchController({
+    dataDir,
+    store,
+    promptsDir: path.join(PLUGIN_ROOT, 'prompts'),
+    schemasDir: path.join(PLUGIN_ROOT, 'schemas'),
+    codexClient: {},
+  });
+
+  const claudeRes = await controller.dispatch({
+    cwd,
+    prompt: 'Analyze module structure',
+    executor: 'claude',
+    sandbox: 'read-only',
+    background: true,
+    clientRequestId: 'req-claude-clean',
+  });
+  assert.equal(claudeRes.ok, true);
+  const claudeRun = store.getRun(claudeRes.runId);
+  assert.equal(claudeRun.executor, 'claude');
+  assert.equal(claudeRun.effort, '');
+  assert.equal(claudeRun.speed, 'inherit');
+
+  const orchRes = await controller.dispatch({
+    cwd,
+    prompt: 'Refactor lock manager',
+    executor: 'auto',
+    strategy: 'dual-worktree-race',
+    background: true,
+    clientRequestId: 'req-orch-strategy',
+  });
+  assert.equal(orchRes.ok, true);
+  assert.equal(orchRes.strategy, 'dual-worktree-race');
+  const orchRun = store.getRun(orchRes.runId);
+  assert.equal(orchRun.executor, 'orchestrate');
+  assert.equal(orchRun.strategy, 'dual-worktree-race');
+
+  await new Promise((r) => setTimeout(r, 80));
+});
+
+test('Plan A+ DemoBackend handles empty history and UI coalesces rapid executor switches without dropping clicks', async () => {
+  assert.match(uiScript, /flushSettingsQueue/);
+  assert.match(uiScript, /pendingSettingsPatch/);
+  assert.match(uiScript, /setComposerModeForExecutor/);
+  assert.match(uiScript, /exec-filter-bar/);
+  assert.match(uiScript, /exec-context-banner/);
+  assert.match(uiScript, /expandedPrompts/);
+
+  // Verify DemoBackend dispatches cleanly even with empty initial runs and preserves executor/strategy
+  const demoStart = uiScript.indexOf('  /* ==================== OFFLINE');
+  const demoEnd = uiScript.indexOf('  /* ==================== APP STATE', demoStart);
+  const DemoBackend = vm.runInNewContext(uiScript.slice(demoStart, demoEnd) + '\nDemoBackend', {
+    URLSearchParams,
+    location: { search: '?demo=1' },
+  });
+  const emptySnap = DemoBackend.callTool('ac_app_snapshot', {});
+  assert.ok(emptySnap.runs.length >= 1);
+  const res = DemoBackend.callTool('ac_app_action', {
+    action: 'dispatch_quick',
+    text: 'Test 3-way race dispatch',
+    executor: 'auto',
+    strategy: 'dual-worktree-race',
+    worktree: true,
+  });
+  assert.equal(res.ok, true);
+  const after = DemoBackend.callTool('ac_app_snapshot', { activeRunId: res.runId });
+  assert.equal(after.activeRun.executor, 'orchestrate');
+  assert.equal(after.activeRun.strategy, 'dual-worktree-race');
+  assert.ok(after.activeRun.worktreePath);
+  const bad = DemoBackend.callTool('ac_app_action', { action: 'dispatch_quick', text: '   ' });
+  assert.equal(bad.ok, false);
+});
+
+test('Multi-engine quota tracks Claude proxy host & usage cleanly without leaking keys', async (t) => {
+  const parsed = parseClaudeJsonOutput(JSON.stringify({
+    session_id: 'claude-sess-42',
+    result: 'Review complete.',
+    total_cost_usd: 0.045,
+    usage: { input_tokens: 1000, cache_read_input_tokens: 8000, cache_creation_input_tokens: 1000, output_tokens: 500 },
+    modelUsage: { 'claude-sonnet-4-6': { contextWindow: 200000 } },
+    is_error: false,
+  }));
+  assert.equal(parsed.sessionId, 'claude-sess-42');
+  assert.equal(parsed.model, 'claude-sonnet-4-6');
+  assert.equal(parsed.costUsd, 0.045);
+  assert.equal(parsed.tokenUsage.totalTokens, 10500);
+  assert.equal(parsed.tokenUsage.cacheHitRate, 0.8);
+
+  const dataDir = tempFixture(t);
+  const cfgDir = tempFixture(t);
+  const claudeSettings = path.join(cfgDir, 'settings.json');
+  fs.writeFileSync(claudeSettings, JSON.stringify({
+    model: 'claude-opus-4-6',
+    env: {
+      ANTHROPIC_BASE_URL: 'https://proxy.example.com/v1?secret=should-not-leak',
+      ANTHROPIC_AUTH_TOKEN: 'dummy-token-never-expose',
+    },
+  }));
+
+  const store = new MonitorStore(dataDir);
+  const r = store.createRun({ cwd: cfgDir, executor: 'claude', prompt: 'Check module' });
+  store.completeRun(r.runId, {
+    status: 'completed',
+    output: 'Done',
+    model: 'claude-sonnet-4-6',
+    tokenUsage: parsed.tokenUsage,
+    costUsd: 0.045,
+  });
+
+  const { spawnFn } = createMockAppServerSpawn();
+  const client = new CodexAppServerClient({ codexBin: '/mock/codex', spawnFn });
+  t.after(() => client.close());
+  const controller = new DispatchController({ dataDir, store, codexClient: client });
+
+  const claudeSummary = await controller.readClaudeQuotaSummary({ cwd: cfgDir, force: true, claudeSettingsPath: claudeSettings });
+  assert.equal(claudeSummary.mode, 'custom-proxy');
+  assert.equal(claudeSummary.providerHost, 'proxy.example.com');
+  assert.equal(claudeSummary.model, 'claude-opus-4-6');
+  assert.equal(claudeSummary.today.calls, 1);
+  assert.equal(claudeSummary.today.tokens, 10500);
+  assert.equal(claudeSummary.today.costUsd, 0.045);
+  assert.equal(JSON.stringify(claudeSummary).includes('should-not-leak'), false);
+  assert.equal(JSON.stringify(claudeSummary).includes('dummy-token-never-expose'), false);
+
+  const quota = await controller.getQuota({ cwd: cfgDir, force: true });
+  assert.equal(quota.available, true);
+  assert.equal(quota.customProvider, 'custom-proxy');
+  assert.ok(quota.claude);
+  assert.equal(quota.claude.today.calls, 1);
 });
